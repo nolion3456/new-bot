@@ -59,6 +59,38 @@ const auditEventsByChannelByGuild = new Map();
 const enabledAuditEventsByGuild = new Map();
 const selectedAuditChannelByUser = new Map();
 const recentAuditDeliveries = new Map();
+const inviteSnapshotsByGuild = new Map();
+
+async function refreshInviteSnapshot(guild) {
+  const invites = await guild.invites.fetch().catch(() => null);
+  if (!invites) return false;
+  inviteSnapshotsByGuild.set(guild.id, new Map(invites.map((invite) => [invite.code, {
+    uses: invite.uses || 0,
+    inviterId: invite.inviter?.id || null,
+    inviterTag: invite.inviter?.tag || invite.inviter?.username || null,
+  }])));
+  return true;
+}
+
+async function findUsedInvite(member) {
+  const before = inviteSnapshotsByGuild.get(member.guild.id) || new Map();
+  const invites = await member.guild.invites.fetch().catch(() => null);
+  if (!invites) return null;
+  let used = null;
+  for (const invite of invites.values()) {
+    const previous = before.get(invite.code);
+    if ((invite.uses || 0) > (previous?.uses || 0)) {
+      used = invite;
+      break;
+    }
+  }
+  inviteSnapshotsByGuild.set(member.guild.id, new Map(invites.map((invite) => [invite.code, {
+    uses: invite.uses || 0,
+    inviterId: invite.inviter?.id || null,
+    inviterTag: invite.inviter?.tag || invite.inviter?.username || null,
+  }])));
+  return used;
+}
 
 if (!token) {
   console.error('Missing DISCORD_TOKEN. Add it to the runtime environment before starting the bot.');
@@ -93,6 +125,7 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildInvites,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
   ],
@@ -404,6 +437,7 @@ function timeoutTimestamp(member) {
 
 client.once('ready', async (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}`);
+  for (const guild of readyClient.guilds.cache.values()) await refreshInviteSnapshot(guild);
   for (const guild of readyClient.guilds.cache.values()) await restoreGuildConfig(guild);
   try {
     await registerCommands();
@@ -411,6 +445,12 @@ client.once('ready', async (readyClient) => {
     console.error('Slash-command registration failed:', error);
   }
 });
+client.on('guildCreate', (guild) => refreshInviteSnapshot(guild));
+client.on('inviteCreate', (invite) => {
+  const snapshots = inviteSnapshotsByGuild.get(invite.guild?.id);
+  if (snapshots) snapshots.set(invite.code, { uses: invite.uses || 0, inviterId: invite.inviter?.id || null, inviterTag: invite.inviter?.tag || invite.inviter?.username || null });
+});
+client.on('inviteDelete', (invite) => inviteSnapshotsByGuild.get(invite.guild?.id)?.delete(invite.code));
 
 client.on('interactionCreate', async (interaction) => {
   if (interaction.isChatInputCommand() && interaction.commandName !== 'blacklist' && isBlacklisted(interaction.user?.id)) {
@@ -516,13 +556,13 @@ client.on('interactionCreate', async (interaction) => {
           '`/ping` 检查机器人是否在线并显示延迟',
           '`/help` 查看这份帮助信息',
           '`/audit-channel` 打开管理服务器权限专用的私密后台管理面板',
-          '`/balance` 查看迷你币余额并打开余额面板',
+          '`/balance` 查看本服务器自定义币种余额并打开余额面板',
           '`/balance-name` 管理员修改币名称',
           '`/checkin` 管理员打开私密签到设置并发布面板',
-          '`/auction create` 管理员创建迷你币拍卖',
+          '`/auction create` 管理员创建本服务器自定义币种拍卖',
           '`/auction end` 管理员结束并结算拍卖',
           '`/gamble` 管理员打开私密设置并发布小游戏大厅',
-          '`/transfer` 转账迷你币给指定成员，并私讯收款人',
+          '`/transfer` 转账本服务器自定义币种给指定成员，并私讯收款人',
           '`/exchange` 管理员设置并发布公开兑换面板',
           '`/shop` 管理员设置并发布公开商城面板',
           '`/redpacket create` 所有成员都可发送平均或拼手气福袋，可设置身份组条件和结束时间',
@@ -609,7 +649,9 @@ client.on('guildMemberUpdate', async (oldMember, newMember) => {
 });
 
 client.on('guildMemberAdd', async (member) => {
+  const usedInvite = await findUsedInvite(member);
   if (!auditChannelsByGuild.has(member.guild.id) || !enabledAuditEvents(member.guild.id).has('memberJoin')) return;
+  const inviter = usedInvite?.inviter;
   const embed = new EmbedBuilder()
     .setColor(0x2ecc71)
     .setTitle('成员加入服务器')
@@ -617,6 +659,7 @@ client.on('guildMemberAdd', async (member) => {
       { name: '成员', value: `${member.user.tag} (<@${member.id}>)`, inline: false },
       { name: '帐号创建时间', value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:F>`, inline: true },
       { name: '加入时间', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true },
+      { name: '邀请者', value: inviter ? `${inviter.tag} (<@${inviter.id}>)` : '无法确认（可能是发现页、临时邀请或机器人没有查看邀请权限）', inline: false },
     )
     .setTimestamp();
   await sendAudit(member.guild, embed, 'memberJoin', `member-join:${member.id}`);

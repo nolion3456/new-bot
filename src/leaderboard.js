@@ -20,7 +20,7 @@ const leaderboardCommand = new SlashCommandBuilder()
     .setDescription('要显示的排行榜币种')
     .setRequired(true)
     .addChoices(
-      { name: '迷你币', value: 'mini' },
+      { name: '本服务器自定义币种', value: 'mini' },
       { name: '余额', value: 'major' },
     ));
 

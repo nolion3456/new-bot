@@ -11,7 +11,7 @@ const {
   TextInputBuilder,
   TextInputStyle,
 } = require('discord.js');
-const { changeBalance, getBalance, getGuildData, formatMoney, parseMoney } = require('./balance');
+const { changeBalance, getBalance, getGuildData, getCurrencyName, formatMoney, parseMoney } = require('./balance');
 
 const dataDir = path.join(__dirname, '..', 'data');
 const dataFile = path.join(dataDir, 'gambling.json');
@@ -20,7 +20,7 @@ const settingSessions = new Map();
 
 const gambleCommand = new SlashCommandBuilder()
   .setName('gamble')
-  .setDescription('管理员设置并发布迷你币小游戏面板')
+  .setDescription('管理员设置并发布自定义币种小游戏面板')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString());
 
 function defaultConfig() {
@@ -93,7 +93,7 @@ function publicPanelEmbed(guild) {
   const currency = getGuildData(guild.id).name;
   return new EmbedBuilder()
     .setColor(0x9b59b6)
-    .setTitle('🎮 迷你币小游戏大厅')
+    .setTitle(`🎮 ${currency}小游戏大厅`)
     .setDescription('点击下方按钮后，机器人会私讯显示游戏选择面板。请选择要玩的游戏，再按照提示操作。')
     .addFields(
       { name: '可玩游戏', value: '🎰 老司机老虎机\n🎲 猜大小\n🪙 猜硬币正反', inline: true },
@@ -139,7 +139,7 @@ function sleep(milliseconds) {
 function slotAnimationEmbed(symbols, amount, currency, frame) {
   return new EmbedBuilder()
     .setColor(0xf1c40f)
-    .setTitle(`🎰 老司机老虎机｜滚动中 ${'▰'.repeat((frame % 3) + 1)}`)
+    .setTitle(`🎰 ${currency}老虎机｜滚动中 ${'▰'.repeat((frame % 3) + 1)}`)
     .setDescription(`老虎机图案：\n${symbols.join('　|　')}\n\n正在为你旋转图案，请稍候……`)
     .addFields({ name: '本次下注', value: `${formatMoney(amount)} ${currency}`, inline: true })
     .setFooter({ text: '动画仅对你可见' });
@@ -178,7 +178,7 @@ async function playGame(interaction, game, choice, amount) {
       await interaction.editReply({ content: '', embeds: [slotAnimationEmbed(frameSymbols, amount, currency, frame)], components: [] });
       await sleep(350);
     }
-    return interaction.editReply({ content: '', embeds: [new EmbedBuilder().setColor(won ? 0x57f287 : 0xed4245).setTitle('🎰 迷你币老虎机').setDescription(`老虎机结果：\n${symbols.join('　|　')}`).addFields(
+    return interaction.editReply({ content: '', embeds: [new EmbedBuilder().setColor(won ? 0x57f287 : 0xed4245).setTitle(`🎰 ${currency}老虎机`).setDescription(`老虎机结果：\n${symbols.join('　|　')}`).addFields(
       { name: '结果', value: symbols.join(' | '), inline: false },
       { name: '下注金额', value: `${formatMoney(amount)} ${currency}`, inline: true },
       { name: '结果', value: won ? `中奖，返还 ${formatMoney(payout)} ${currency}` : '未中奖', inline: true },
@@ -191,7 +191,7 @@ async function playGame(interaction, game, choice, amount) {
     const finalWin = matched;
     const finalPayout = finalWin ? amount * 2 : 0;
     const finalSettled = finalPayout ? changeBalance(interaction.guildId, interaction.user.id, finalPayout, { reason: '小游戏中奖派奖：猜硬币正反', actorId: interaction.user.id, actorLabel: actor }) : paid;
-    return interaction.update({ content: '', embeds: [new EmbedBuilder().setColor(finalWin ? 0x57f287 : 0xed4245).setTitle('🪙 迷你币猜硬币正反').addFields(
+    return interaction.update({ content: '', embeds: [new EmbedBuilder().setColor(finalWin ? 0x57f287 : 0xed4245).setTitle(`🪙 ${currency}猜硬币正反`).addFields(
       { name: '你的选择', value: choice === 'heads' ? '正面' : '反面', inline: true },
       { name: '硬币结果', value: actual === 'heads' ? '正面' : '反面', inline: true },
       { name: '下注金额', value: `${formatMoney(amount)} ${currency}`, inline: true },
@@ -205,7 +205,7 @@ async function playGame(interaction, game, choice, amount) {
   const finalWin = matched;
   const finalPayout = finalWin ? amount * 2 : 0;
   const finalSettled = finalPayout ? changeBalance(interaction.guildId, interaction.user.id, finalPayout, { reason: '小游戏中奖派奖：猜大小', actorId: interaction.user.id, actorLabel: actor }) : paid;
-  return interaction.update({ content: '', embeds: [new EmbedBuilder().setColor(finalWin ? 0x57f287 : 0xed4245).setTitle('🎲 迷你币猜大小').addFields(
+  return interaction.update({ content: '', embeds: [new EmbedBuilder().setColor(finalWin ? 0x57f287 : 0xed4245).setTitle(`🎲 ${currency}猜大小`).addFields(
     { name: '你的选择', value: choice === 'high' ? '大' : '小', inline: true },
     { name: '系统结果', value: `${number}（${actual === 'high' ? '大' : '小'}）`, inline: true },
     { name: '下注金额', value: `${formatMoney(amount)} ${currency}`, inline: true },

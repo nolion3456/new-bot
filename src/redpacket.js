@@ -8,7 +8,7 @@ const {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } = require('discord.js');
-const { changeBalance, getBalance, getGuildData, formatMoney, parseMoney } = require('./balance');
+const { changeBalance, getBalance, getGuildData, getCurrencyName, formatMoney, parseMoney } = require('./balance');
 
 const dataDir = path.join(__dirname, '..', 'data');
 const dataFile = path.join(dataDir, 'redpackets.json');
@@ -25,7 +25,7 @@ const redPacketCommand = new SlashCommandBuilder()
   .addSubcommand((subcommand) => subcommand
     .setName('create')
     .setDescription('发送一个可供成员领取的福袋')
-    .addStringOption((option) => option.setName('amount').setDescription('福袋总金额，使用迷你币，最多两位小数').setRequired(true))
+    .addStringOption((option) => option.setName('amount').setDescription('福袋总金额，使用本服务器自定义币种，最多两位小数').setRequired(true))
     .addIntegerOption((option) => option.setName('count').setDescription('最多领取人数').setMinValue(1).setMaxValue(10_000).setRequired(true))
     .addStringOption((option) => option.setName('mode').setDescription('分配方式').setRequired(true).addChoices(
       { name: '平均分配', value: 'average' },
@@ -269,7 +269,8 @@ async function createPacket(interaction) {
     return interaction.reply({ content: '金额必须大于 0，且至少能让每位成员领取 0.01；结束时间请使用 `10m`、`2h` 或 `1d`，也可以留空。', ephemeral: true });
   }
   const balance = getBalance(interaction.guildId, interaction.user.id);
-  if (balance * 100 < amountCents) return interaction.reply({ content: `你的迷你币余额不足，需要 ${formatMoney(amountCents / 100)}，当前余额为 ${formatMoney(balance)}。`, ephemeral: true });
+  const currency = getCurrencyName(interaction.guildId);
+  if (balance * 100 < amountCents) return interaction.reply({ content: `你的${currency}余额不足，需要 ${formatMoney(amountCents / 100)} ${currency}，当前余额为 ${formatMoney(balance)} ${currency}。`, ephemeral: true });
   const packet = {
     id: `${Date.now()}-${interaction.user.id}-${Math.random().toString(36).slice(2, 7)}`,
     guildId: interaction.guildId,
@@ -293,7 +294,7 @@ async function createPacket(interaction) {
   const message = await interaction.channel.send({ embeds: [packetEmbed(packet, getGuildData(interaction.guildId).name)], components: packetComponents(packet) }).catch(() => null);
   if (!message) {
     changeBalance(interaction.guildId, interaction.user.id, amountCents / 100, { reason: '福袋发布失败退款', actorLabel: '系统（福袋）' });
-    return interaction.reply({ content: '福袋发布失败，已退回扣除的迷你币。', ephemeral: true });
+    return interaction.reply({ content: `福袋发布失败，已退回扣除的${currency}。`, ephemeral: true });
   }
   packet.messageId = message.id;
   packets.set(packet.id, packet);

@@ -37,7 +37,7 @@ function parseMoney(value) {
 
 const balanceCommand = new SlashCommandBuilder()
   .setName('balance')
-  .setDescription('查看迷你币余额并打开操作面板')
+  .setDescription('查看本服务器自定义币种余额并打开操作面板')
   .addUserOption((option) => option.setName('user').setDescription('要查看的玩家（可选）'));
 
 const balanceNameCommand = new SlashCommandBuilder()
@@ -48,11 +48,11 @@ const balanceNameCommand = new SlashCommandBuilder()
 
 const miniTotalCommand = new SlashCommandBuilder()
   .setName('mini-total')
-  .setDescription('查看本服务器所有成员迷你币余额总数');
+  .setDescription('查看本服务器所有成员自定义币种余额总数');
 
 const miniTotalSettingsCommand = new SlashCommandBuilder()
   .setName('mini-total-settings')
-  .setDescription('设置迷你币总额统计的排除成员或身份组（管理员）')
+  .setDescription('设置自定义币种总额统计的排除成员或身份组（管理员）')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString())
   .addStringOption((option) => option.setName('action').setDescription('要执行的操作').setRequired(true).addChoices(
     { name: '加入排除成员', value: 'add-user' }, { name: '移除排除成员', value: 'remove-user' },
@@ -98,6 +98,10 @@ function getGuildData(guildId) {
   return guildBalances.get(guildId);
 }
 
+function getCurrencyName(guildId) {
+  return getGuildData(guildId).name;
+}
+
 function getBalance(guildId, userId) {
   return getGuildData(guildId).balances[userId] || 0;
 }
@@ -121,7 +125,7 @@ async function getMiniTotal(guild) {
   return { total: roundMoney(total), included, memberCount: members.size, settings };
 }
 
-function miniTotalEmbed(guild, result, title = '迷你币总额') {
+function miniTotalEmbed(guild, result, title = `${getCurrencyName(guild.id)}总额`) {
   const data = getGuildData(guild.id);
   return new EmbedBuilder()
     .setColor(0x3498db)
@@ -133,7 +137,7 @@ function miniTotalEmbed(guild, result, title = '迷你币总额') {
       { name: '排除成员数量', value: String(result.settings.excludedUserIds.length), inline: true },
       { name: '排除身份组数量', value: String(result.settings.excludedRoleIds.length), inline: true },
     )
-    .setFooter({ text: '统计包含成员当前的迷你币余额（包括负数余额）' })
+    .setFooter({ text: `统计包含成员当前的${data.name}余额（包括负数余额）` })
     .setTimestamp();
 }
 
@@ -205,14 +209,14 @@ function panelComponents() {
   )];
 }
 
-function currencyChoiceComponents(action, targetId, messageId = '') {
+function currencyChoiceComponents(action, targetId, currencyName, messageId = '') {
   return [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`balance:choose:${action}:mini:${targetId}:${messageId}`).setLabel('迷你币').setEmoji('🪙').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`balance:choose:${action}:mini:${targetId}:${messageId}`).setLabel(currencyName.slice(0, 80)).setEmoji('🪙').setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId(`balance:choose:${action}:major:${targetId}:${messageId}`).setLabel('余额').setEmoji('💰').setStyle(ButtonStyle.Success),
   )];
 }
 
-function amountModal(action, currency, targetId, messageId = '') {
+function amountModal(action, currency, targetId, currencyName, messageId = '') {
   const data = new TextInputBuilder()
     .setCustomId('balance:amount')
     .setLabel('数量')
@@ -223,7 +227,7 @@ function amountModal(action, currency, targetId, messageId = '') {
     .setMaxLength(12);
   return new ModalBuilder()
     .setCustomId(`balance:modal:${action}:${currency}:${targetId}:${messageId}`)
-    .setTitle(`${action === 'add' ? '加' : '减'}${currency === 'major' ? '余额' : '迷你币'}`)
+    .setTitle(`${action === 'add' ? '加' : '减'}${currency === 'major' ? '余额' : currencyName}`)
     .addComponents(
       new ActionRowBuilder().addComponents(data),
       new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('reason').setLabel('原因（可选）').setPlaceholder('例如：活动奖励、违规扣除').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(500)),
@@ -273,7 +277,7 @@ async function handleBalanceInteraction(interaction) {
       `排除成员：${settings.excludedUserIds.length ? settings.excludedUserIds.map((id) => `<@${id}>`).join('、') : '无'}`,
       `排除身份组：${settings.excludedRoleIds.length ? settings.excludedRoleIds.map((id) => `<@&${id}>`).join('、') : '无'}`,
     ];
-    return interaction.reply({ content: `迷你币总额统计排除设置\n${lines.join('\n')}`, ephemeral: true });
+    return interaction.reply({ content: `${getCurrencyName(interaction.guildId)}总额统计排除设置\n${lines.join('\n')}`, ephemeral: true });
   }
 
   if (interaction.isChatInputCommand() && interaction.commandName === 'balance-name') {
@@ -291,10 +295,10 @@ async function handleBalanceInteraction(interaction) {
     const action = parts[1];
     if (action === 'add' || action === 'remove') {
       const targetId = interaction.message?.embeds?.[0]?.description?.match(/<@!?([0-9]+)>/)?.[1] || interaction.user.id;
-      return interaction.reply({ content: `请选择要${action === 'add' ? '增加' : '减少'}的币种：`, components: currencyChoiceComponents(action, targetId, interaction.message?.id), ephemeral: true });
+      return interaction.reply({ content: `请选择要${action === 'add' ? '增加' : '减少'}的币种：`, components: currencyChoiceComponents(action, targetId, getCurrencyName(interaction.guildId), interaction.message?.id), ephemeral: true });
     }
     if (action !== 'choose' || !['add', 'remove'].includes(parts[2]) || !['mini', 'major'].includes(parts[3])) return interaction.reply({ content: '余额操作类型无效，请重新打开余额面板。', ephemeral: true });
-    return interaction.showModal(amountModal(parts[2], parts[3], parts[4], parts[5] || ''));
+    return interaction.showModal(amountModal(parts[2], parts[3], parts[4], getCurrencyName(interaction.guildId), parts[5] || ''));
   }
 
   if (interaction.isModalSubmit() && interaction.customId.startsWith('balance:modal:')) {
@@ -354,4 +358,4 @@ function setupBalances(client) {
   }));
 }
 
-module.exports = { balanceCommand, balanceNameCommand, miniTotalCommand, miniTotalSettingsCommand, setupBalances, setBalanceAuditSender, roundMoney, parseMoney, formatMoney, getBalance, getMiniLeaderboard, getLeaderboard, getMiniTotal, getTotalSettings, changeBalance, getMajorBalance, changeMajorBalance, getGuildData };
+module.exports = { balanceCommand, balanceNameCommand, miniTotalCommand, miniTotalSettingsCommand, setupBalances, setBalanceAuditSender, roundMoney, parseMoney, formatMoney, getBalance, getMiniLeaderboard, getLeaderboard, getMiniTotal, getTotalSettings, changeBalance, getMajorBalance, changeMajorBalance, getGuildData, getCurrencyName };

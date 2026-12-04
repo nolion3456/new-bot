@@ -790,7 +790,7 @@ async function handleShop(interaction) {
     if (action === 'currency') {
       const select = new StringSelectMenuBuilder().setCustomId('shop:admin:currency-select').setPlaceholder('选择商城支付币种').addOptions(
         new StringSelectMenuOptionBuilder().setLabel('余额').setDescription('使用大面额余额').setValue('major').setDefault(session.shop.currency !== 'mini'),
-        new StringSelectMenuOptionBuilder().setLabel('迷你币').setDescription('使用本服务器的迷你币').setValue('mini').setDefault(session.shop.currency === 'mini'),
+        new StringSelectMenuOptionBuilder().setLabel(getGuildData(interaction.guildId).name.slice(0, 100)).setDescription('使用本服务器的自定义币种').setValue('mini').setDefault(session.shop.currency === 'mini'),
       );
       return interaction.reply({ content: `当前商城支付币种：${currencyUnit(session.shop)}。选择后，新购买和订单调整会使用该币种。已有订单保持创建时币种。`, components: [new ActionRowBuilder().addComponents(select)], ephemeral: true });
     }

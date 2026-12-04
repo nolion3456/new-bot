@@ -13,7 +13,7 @@ const botManagerId = String(process.env.BOT_MANAGER_ID || '').trim();
 
 const transferCommand = new SlashCommandBuilder()
   .setName('transfer')
-  .setDescription('转账迷你币给其他成员')
+  .setDescription('转账本服务器自定义币种给其他成员')
   .addUserOption((option) => option.setName('user').setDescription('收款成员').setRequired(true))
   .addStringOption((option) => option.setName('amount').setDescription('转账金额，最多两位小数').setRequired(true))
   .addStringOption((option) => option.setName('reason').setDescription('转账原因（可选）').setRequired(false).setMaxLength(500));
@@ -117,7 +117,7 @@ async function handleTransferInteraction(interaction) {
     embeds: [new EmbedBuilder()
       .setColor(0x57f287)
       .setTitle('💰 你收到一笔转账')
-      .setDescription('你在服务器中收到了一笔迷你币转账。')
+      .setDescription(`你在服务器中收到了一笔${currency}转账。`)
       .addFields(
         { name: '转账人', value: `${interaction.user.tag} (<@${interaction.user.id}>)`, inline: false },
         { name: '收到数量', value: `${formatMoney(amount)} ${currency}`, inline: true },

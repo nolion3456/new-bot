@@ -20,7 +20,7 @@ const timers = new Map();
 
 const auctionCommand = new SlashCommandBuilder()
   .setName('auction')
-  .setDescription('管理迷你币拍卖（管理员）')
+  .setDescription('管理本服务器自定义币种拍卖（管理员）')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString())
   .addSubcommand((subcommand) => subcommand.setName('create').setDescription('打开私密拍卖设置面板'))
   .addSubcommand((subcommand) => subcommand.setName('end').setDescription('结束拍卖并结算').addStringOption((option) => option.setName('id').setDescription('拍卖 ID（不填时使用当前频道唯一的拍卖）').setRequired(false)));
@@ -86,10 +86,10 @@ function auctionComponents(auction) {
   return [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`auction:bid:${auction.id}`).setLabel('出价').setEmoji('💰').setStyle(ButtonStyle.Primary))];
 }
 
-function createModal() {
+function createModal(currency) {
   return new ModalBuilder()
     .setCustomId('auction:create-modal')
-    .setTitle('创建迷你币拍卖')
+    .setTitle(`创建${currency}拍卖`)
     .addComponents(
       new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('item').setLabel('拍卖物品').setPlaceholder('例如：稀有头衔').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(100)),
       new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('start').setLabel('起始价格').setPlaceholder('例如：100').setStyle(TextInputStyle.Short).setRequired(true)),
@@ -154,7 +154,7 @@ async function finishAuction(client, auctionId) {
   let result;
   if (auction.highestBid) {
     const winner = await client.users.fetch(auction.highestBid.userId).catch(() => null);
-    const payment = changeBalance(guildId, auction.highestBid.userId, -auction.highestBid.amount, {
+    const payment = changeBalance(auction.guildId, auction.highestBid.userId, -auction.highestBid.amount, {
       reason: `拍卖结算扣款：${auction.item}`,
       actorLabel: '系统（拍卖结算）',
     });
@@ -187,7 +187,7 @@ async function handleAuctionInteraction(interaction) {
     if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
     const subcommand = interaction.options.getSubcommand();
     if (subcommand === 'create') {
-      return interaction.showModal(createModal());
+      return interaction.showModal(createModal(getGuildData(interaction.guildId).name));
     }
     const requestedId = interaction.options.getString('id');
     const candidates = guildAuctions(interaction.guildId).filter((auction) => !interaction.channelId || auction.channelId === interaction.channelId);
@@ -213,7 +213,7 @@ async function handleAuctionInteraction(interaction) {
     const auctionId = interaction.customId.split(':')[2];
     const auction = findAuction(interaction.guildId, auctionId, interaction.channelId, interaction.message?.id);
     if (!auction || auction.status !== 'active') return interaction.reply({ content: '这场拍卖已经结束。', ephemeral: true });
-    return interaction.showModal(new ModalBuilder().setCustomId(`auction:bid-modal:${auction.id}`).setTitle(`出价：${auction.item}`).addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('amount').setLabel(`最低出价 ${formatMoney(auction.currentPrice + auction.minIncrement)}`).setPlaceholder('请输入迷你币金额').setStyle(TextInputStyle.Short).setRequired(true))));
+    return interaction.showModal(new ModalBuilder().setCustomId(`auction:bid-modal:${auction.id}`).setTitle(`出价：${auction.item}`).addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('amount').setLabel(`最低出价 ${formatMoney(auction.currentPrice + auction.minIncrement)}`).setPlaceholder(`请输入${getGuildData(interaction.guildId).name}金额`).setStyle(TextInputStyle.Short).setRequired(true))));
   }
 
   if (interaction.isModalSubmit() && interaction.customId.startsWith('auction:bid-modal:')) {

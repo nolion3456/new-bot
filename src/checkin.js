@@ -133,7 +133,7 @@ function publicPanelEmbed(guild) {
   return new EmbedBuilder()
     .setColor(0xfee75c)
     .setTitle('📅 每日签到')
-    .setDescription('每天按照 UTC+8 过了 00:00 后，点击下方按钮领取每日迷你币奖励。')
+    .setDescription(`每天按照 UTC+8 过了 00:00 后，点击下方按钮领取每日${getGuildData(guild.id).name}奖励。`)
     .addFields({ name: '签到规则', value: formatRules(config) })
     .setFooter({ text: '每位成员每天只能签到一次' });
 }
