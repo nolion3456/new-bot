@@ -31,10 +31,19 @@ const shopCommand = new SlashCommandBuilder()
   .setName('shop')
   .setDescription('管理员设置并发布商城面板')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString());
-const ticketCommand = new SlashCommandBuilder().setName('ticket').setDescription('在当前商城工单中打开管理面板').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString());
+const ticketCommand = new SlashCommandBuilder().setName('ticket').setDescription('设置并发布独立工单面板，或管理当前工单').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString());
 
 function defaultShop() {
-  return { nextId: 1, currency: 'major', products: [], ticketCategoryId: null, recordChannelId: null, reviewChannelId: null, coupons: [] };
+  return {
+    nextId: 1,
+    currency: 'major',
+    products: [],
+    ticketCategoryId: null,
+    recordChannelId: null,
+    reviewChannelId: null,
+    ticketOptions: [{ id: 'support', label: '一般咨询', description: '需要管理员协助处理的问题' }],
+    coupons: [],
+  };
 }
 function normalizeProduct(product, fallbackId) {
   const infoItems = Array.isArray(product.infoItems) ? product.infoItems.map((item, index) => ({
@@ -66,6 +75,9 @@ function loadData() {
         ticketCategoryId: shop.ticketCategoryId || null,
         recordChannelId: shop.recordChannelId || null,
         reviewChannelId: shop.reviewChannelId || null,
+        ticketOptions: Array.isArray(shop.ticketOptions) && shop.ticketOptions.length
+          ? shop.ticketOptions.slice(0, 25).map((item, index) => ({ id: String(item.id || `option-${index + 1}`).slice(0, 80), label: String(item.label || `工单选项 ${index + 1}`).slice(0, 100), description: String(item.description || '点击创建工单').slice(0, 100) }))
+          : defaultShop().ticketOptions,
         coupons: (shop.coupons || []).map((coupon) => ({ ...coupon, usedBy: coupon.usedBy || [], expiresAt: coupon.expiresAt ? Number(coupon.expiresAt) : null })),
       });
     }
@@ -155,6 +167,7 @@ function adminEmbed(shop, selectedId = null) {
   return new EmbedBuilder().setColor(0x9b59b6).setTitle('🛒 商城管理面板').setDescription(description.length > 4096 ? `${description.slice(0, 4093)}...` : description).addFields(
     { name: '工单分类', value: shop.ticketCategoryId ? `<#${shop.ticketCategoryId}>` : '未设置（自动放在最上方）', inline: true },
     { name: '记录频道', value: shop.recordChannelId ? `<#${shop.recordChannelId}>` : '未设置（生成记录时需要设置）', inline: true },
+    { name: '独立工单选项', value: `${shop.ticketOptions?.length || 0} 个`, inline: true },
     { name: '评价频道', value: shop.reviewChannelId ? `<#${shop.reviewChannelId}>` : '未设置（默认发在工单频道）', inline: true },
     { name: '优惠券', value: shop.coupons.length ? shop.coupons.map((coupon) => `${coupon.code}（${coupon.type === 'percent' ? `${coupon.value}%` : `${formatMoney(coupon.value)} ${currencyUnit(shop)}`}，${coupon.maxUses ? `剩余/总次数 ${Math.max(0, coupon.maxUses - (coupon.usedBy || []).length)}/${coupon.maxUses}` : '不限次数'}，${coupon.expiresAt ? `到期 <t:${Math.floor(coupon.expiresAt / 1000)}:R>` : '永久'}）`).join('\n').slice(0, 1024) : '尚未设置优惠券', inline: false },
   ).setFooter({ text: `商城支付币种：${currencyUnit(shop)}｜点击“发布公开商城”后，成员可在当前频道逛商城` });
@@ -167,6 +180,10 @@ function adminComponents(shop, selectedId = null) {
     new ButtonBuilder().setCustomId('shop:admin:coupon').setLabel('优惠券').setEmoji('🎟️').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('shop:admin:currency').setLabel('支付币种').setEmoji('💱').setStyle(ButtonStyle.Secondary),
   )];
+  rows.push(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('shop:admin:ticket-options').setLabel('工单选项').setEmoji('🎫').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('shop:admin:ticket-publish').setLabel('发布工单面板').setEmoji('📨').setStyle(ButtonStyle.Primary),
+  ));
   const categorySelect = new ChannelSelectMenuBuilder().setCustomId('shop:admin:category').setPlaceholder('🗂️ 设置工单分类（可选）').setChannelTypes(ChannelType.GuildCategory);
   if (shop.ticketCategoryId) categorySelect.setDefaultChannels(shop.ticketCategoryId);
   rows.push(new ActionRowBuilder().addComponents(categorySelect));
@@ -196,6 +213,37 @@ function productModal(mode, product = {}) {
     new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('price').setLabel('价格（当前支付币种）').setPlaceholder('例如 10.50').setValue(product.price !== undefined ? String(product.price) : '').setStyle(TextInputStyle.Short).setRequired(true)),
     new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('stock').setLabel('数量（-1 = 无限）').setPlaceholder('例如 10 或 -1').setValue(product.stock !== undefined ? String(product.stock) : '').setStyle(TextInputStyle.Short).setRequired(true)),
   );
+}
+function ticketOptionsModal(shop) {
+  const value = (shop.ticketOptions || []).map((item) => `${item.label}|${item.description}`).join('\n');
+  return new ModalBuilder().setCustomId('shop:ticket-options-modal').setTitle('设置工单下拉选项').addComponents(
+    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('options').setLabel('每行一个：名称|说明（最多 25 项）').setValue(value.slice(0, 4000)).setPlaceholder('售后|购买后需要协助\n咨询|一般问题').setStyle(TextInputStyle.Paragraph).setRequired(true)),
+  );
+}
+function standaloneTicketEmbed(shop) {
+  return new EmbedBuilder().setColor(0x5865f2).setTitle('🎫 联系支持团队').setDescription('请选择下方服务类型，机器人会为你建立私密工单。每位成员同时只能拥有一个进行中的工单。').setFooter({ text: `工单选项：${shop.ticketOptions?.length || 0} 个｜关闭工单前需要二次确认` });
+}
+function standaloneTicketComponents(shop) {
+  const options = (shop.ticketOptions || []).slice(0, 25).map((item) => new StringSelectMenuOptionBuilder().setLabel(item.label).setDescription(item.description).setValue(item.id));
+  return [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId('shop:public-ticket:select').setPlaceholder('🎫 选择工单类型').addOptions(options))];
+}
+function ticketSettingsEmbed(shop) {
+  return new EmbedBuilder().setColor(0x5865f2).setTitle('🎫 工单系统设置').setDescription('这是私密管理员设置面板。设置下拉选项、工单分类和记录频道后，可以在当前频道发布公开工单面板。').addFields(
+    { name: '下拉选项', value: (shop.ticketOptions || []).map((item) => `• ${item.label}｜${item.description}`).join('\n').slice(0, 1024) || '未设置', inline: false },
+    { name: '创建分类', value: shop.ticketCategoryId ? `<#${shop.ticketCategoryId}>` : '未设置（使用频道默认位置）', inline: true },
+    { name: '记录频道', value: shop.recordChannelId ? `<#${shop.recordChannelId}>` : '未设置（不会发送记录）', inline: true },
+  );
+}
+function ticketSettingsComponents(shop) {
+  const category = new ChannelSelectMenuBuilder().setCustomId('shop:ticket-settings:category').setPlaceholder('🗂️ 选择工单创建分类').setChannelTypes(ChannelType.GuildCategory);
+  if (shop.ticketCategoryId) category.setDefaultChannels(shop.ticketCategoryId);
+  const record = new ChannelSelectMenuBuilder().setCustomId('shop:ticket-settings:record').setPlaceholder('🧾 选择记录保存频道').setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement);
+  if (shop.recordChannelId) record.setDefaultChannels(shop.recordChannelId);
+  return [
+    new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('shop:ticket-settings:options').setLabel('编辑下拉选项').setEmoji('📝').setStyle(ButtonStyle.Primary), new ButtonBuilder().setCustomId('shop:ticket-settings:publish').setLabel('发布工单面板').setEmoji('📨').setStyle(ButtonStyle.Success)),
+    new ActionRowBuilder().addComponents(category),
+    new ActionRowBuilder().addComponents(record),
+  ];
 }
 function infoItemModal(productId) {
   return new ModalBuilder().setCustomId(`shop:info:add:${productId}`).setTitle('添加商品资料').addComponents(
@@ -331,13 +379,12 @@ function ticketName(ticket, status = 'open') {
 }
 function ticketStatus(ticket) { return ticket.status || (ticket.closed ? 'closed' : ticket.claimedBy ? 'processing' : 'open'); }
 function ticketEmbed(ticket) {
-  const itemText = ticket.items?.length ? ticket.items.map((item) => `${item.name} × ${item.quantity}`).join('\n') : ticket.productName;
+  const itemText = ticket.generic ? `工单类型：${ticket.optionLabel}` : (ticket.items?.length ? ticket.items.map((item) => `${item.name} × ${item.quantity}`).join('\n') : ticket.productName);
   const status = ticketStatus(ticket);
-  return new EmbedBuilder().setColor(status === 'cancelled' ? 0xe74c3c : status === 'completed' ? 0x2ecc71 : ticket.claimedBy ? 0xf1c40f : 0x3498db).setTitle('🧾 商城购买工单').setDescription('使用下方按钮处理订单；成员只能操作自己的订单。').addFields(
-    { name: '购买成员', value: `<@${ticket.buyerId}>`, inline: true },
-    { name: '商品', value: itemText.slice(0, 1024), inline: false },
-    { name: '数量', value: String(ticket.quantity), inline: true },
-    { name: '支付总价', value: `${formatMoney(ticket.total)} ${ticketUnit(ticket)}`, inline: true },
+  return new EmbedBuilder().setColor(status === 'cancelled' ? 0xe74c3c : status === 'completed' ? 0x2ecc71 : ticket.claimedBy ? 0xf1c40f : 0x3498db).setTitle(ticket.generic ? '🎫 成员工单' : '🧾 商城购买工单').setDescription('使用下方按钮处理工单；成员只能操作自己的工单。').addFields(
+    { name: '开单成员', value: `<@${ticket.buyerId}>`, inline: true },
+    { name: ticket.generic ? '工单类型' : '商品', value: itemText.slice(0, 1024), inline: false },
+    ...(ticket.generic ? [] : [{ name: '数量', value: String(ticket.quantity), inline: true }, { name: '支付总价', value: `${formatMoney(ticket.total)} ${ticketUnit(ticket)}`, inline: true }]),
     { name: '状态', value: status === 'processing' ? `处理中（<@${ticket.claimedBy}>）` : ({ open: '等待处理', completed: '已完成', cancelled: ticket.refunded ? '已取消（已退款）' : '已取消', closed: '已关闭' }[status] || status), inline: true },
     ...(ticket.couponCode ? [{ name: '优惠券', value: `${ticket.couponCode}（-${formatMoney(ticket.discount || 0)}）`, inline: true }] : []),
   ).setFooter({ text: `工单创建时间：${new Date(ticket.createdAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}` });
@@ -370,6 +417,11 @@ function reviewResultEmbed(ticket) {
 function ticketComponents(ticket) {
   const status = ticketStatus(ticket);
   if (status === 'closed') return [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('shop:ticket:reopen').setLabel('重新开单').setEmoji('🔓').setStyle(ButtonStyle.Success), new ButtonBuilder().setCustomId('shop:ticket:record').setLabel('生成记录').setEmoji('🧾').setStyle(ButtonStyle.Primary), new ButtonBuilder().setCustomId('shop:ticket:delete').setLabel('直接关单').setEmoji('🗑️').setStyle(ButtonStyle.Danger))];
+  if (ticket.generic) return [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('shop:ticket:claim').setLabel(ticket.claimedBy ? '已认领' : '认领工单').setEmoji('🙋').setStyle(ticket.claimedBy ? ButtonStyle.Secondary : ButtonStyle.Primary).setDisabled(Boolean(ticket.claimedBy)),
+    new ButtonBuilder().setCustomId('shop:ticket:close').setLabel('关闭工单').setEmoji('🔒').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId('shop:ticket:record').setLabel('保存记录').setEmoji('🧾').setStyle(ButtonStyle.Secondary),
+  )];
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId('shop:ticket:complete').setLabel('完成订单').setEmoji('✅').setStyle(ButtonStyle.Success).setDisabled(['completed', 'cancelled'].includes(status)),
@@ -463,8 +515,11 @@ async function createTicket(interaction, ticket) {
   const panel = await channel.send({ content: `<@${ticket.buyerId}>`, embeds: [ticketEmbed(ticket)], components: ticketComponents(ticket) });
   ticket.panelMessageId = panel.id;
   saveTickets();
-  await deliverTicketInfo(ticket, channel);
+  if (!ticket.generic) await deliverTicketInfo(ticket, channel);
   return channel;
+}
+function activeTicketForUser(guildId, userId) {
+  return [...tickets.values()].find((ticket) => ticket.guildId === guildId && ticket.buyerId === userId && !['closed', 'cancelled'].includes(ticketStatus(ticket)));
 }
 async function refreshTicketPanel(ticket, guild) {
   const channel = await guild.channels.fetch(ticket.channelId).catch(() => null);
@@ -498,8 +553,61 @@ async function handleShop(interaction) {
   if (interaction.isChatInputCommand() && interaction.commandName === 'ticket') {
     if (!isManager(interaction)) return interaction.reply({ content: '只有管理员可以使用 `/ticket`。', ephemeral: true });
     const ticket = tickets.get(interaction.channelId);
-    if (!ticket) return interaction.reply({ content: '只能在商城工单频道内使用 `/ticket`。', ephemeral: true });
-    return interaction.reply({ embeds: [ticketEmbed(ticket)], components: ticketAdminComponents(ticket), ephemeral: true });
+    if (ticket) return interaction.reply({ embeds: [ticketEmbed(ticket)], components: ticketAdminComponents(ticket), ephemeral: true });
+    const shop = await sanitizeShopSettings(interaction.guild, getShop(interaction.guildId));
+    return interaction.reply({ embeds: [ticketSettingsEmbed(shop)], components: ticketSettingsComponents(shop), ephemeral: true });
+  }
+  if (interaction.isButton() && interaction.customId === 'shop:admin:ticket-options') {
+    if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
+    return interaction.showModal(ticketOptionsModal(getShop(interaction.guildId)));
+  }
+  if (interaction.isButton() && interaction.customId === 'shop:admin:ticket-publish') {
+    if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
+    const shop = getShop(interaction.guildId);
+    await interaction.channel.send({ embeds: [standaloneTicketEmbed(shop)], components: standaloneTicketComponents(shop) });
+    return interaction.reply({ content: '工单面板已发布到当前频道。', ephemeral: true });
+  }
+  if (interaction.isButton() && interaction.customId === 'shop:ticket-settings:options') {
+    if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
+    return interaction.showModal(ticketOptionsModal(getShop(interaction.guildId)));
+  }
+  if (interaction.isButton() && interaction.customId === 'shop:ticket-settings:publish') {
+    if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
+    const shop = getShop(interaction.guildId);
+    await interaction.channel.send({ embeds: [standaloneTicketEmbed(shop)], components: standaloneTicketComponents(shop) });
+    return interaction.update({ content: '工单面板已发布到当前频道。', embeds: [], components: [] });
+  }
+  if (interaction.isChannelSelectMenu?.() && interaction.customId.startsWith('shop:ticket-settings:')) {
+    if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
+    const shop = getShop(interaction.guildId);
+    const type = interaction.customId.split(':')[2];
+    if (type === 'category') shop.ticketCategoryId = interaction.values[0] || null;
+    if (type === 'record') shop.recordChannelId = interaction.values[0] || null;
+    saveData();
+    return interaction.update({ embeds: [ticketSettingsEmbed(shop)], components: ticketSettingsComponents(shop) });
+  }
+  if (interaction.isModalSubmit() && interaction.customId === 'shop:ticket-options-modal') {
+    if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
+    const options = interaction.fields.getTextInputValue('options').split('\n').map((line, index) => {
+      const [label, ...descriptionParts] = line.split('|');
+      return { id: `option-${index + 1}-${Date.now()}`, label: label.trim().slice(0, 100), description: (descriptionParts.join('|').trim() || '点击创建工单').slice(0, 100) };
+    }).filter((item) => item.label).slice(0, 25);
+    if (!options.length) return interaction.reply({ content: '至少需要设置一个有效选项，格式为“名称|说明”。', ephemeral: true });
+    const shop = getShop(interaction.guildId);
+    shop.ticketOptions = options;
+    saveData();
+    return interaction.reply({ content: `已保存 ${options.length} 个工单选项。之后发布的工单面板会使用新选项。`, ephemeral: true });
+  }
+  if (interaction.isStringSelectMenu() && interaction.customId === 'shop:public-ticket:select') {
+    const shop = getShop(interaction.guildId);
+    const option = (shop.ticketOptions || []).find((item) => item.id === interaction.values[0]);
+    if (!option) return interaction.reply({ content: '这个工单选项已经不存在，请联系管理员重新发布面板。', ephemeral: true });
+    const existing = activeTicketForUser(interaction.guildId, interaction.user.id);
+    if (existing) return interaction.reply({ content: `你已经有一个进行中的工单：<#${existing.channelId}>。请先关闭它后再创建新的工单。`, ephemeral: true });
+    const ticket = { generic: true, guildId: interaction.guildId, buyerId: interaction.user.id, buyerName: interaction.user.username, optionId: option.id, optionLabel: option.label, productName: option.label, quantity: 1, total: 0, currency: 'major', createdAt: Date.now(), claimedBy: null, claimedByName: null, closed: false, status: 'open', closedAt: null };
+    const channel = await createTicket(interaction, ticket).catch((error) => { console.error('Failed to create standalone ticket:', error.message); return null; });
+    if (!channel) return interaction.reply({ content: '工单创建失败，请联系管理员检查机器人权限。', ephemeral: true });
+    return interaction.reply({ content: `工单已创建：<#${channel.id}>`, ephemeral: true });
   }
   if (interaction.isButton() && interaction.customId.startsWith('shop:ticket-admin:')) {
     if (!isManager(interaction)) return interaction.reply({ content: '只有管理员可以操作工单管理面板。', ephemeral: true });
@@ -560,12 +668,12 @@ async function handleShop(interaction) {
       return interaction.update({ embeds: [ticketEmbed(ticket)], components: ticketComponents(ticket) });
     }
     if (action === 'close' && !parts[3]) {
-      if (!manager) return interaction.reply({ content: '只有管理员可以关闭订单。', ephemeral: true });
+      if (!manager && !owner) return interaction.reply({ content: '只有开单者或管理员可以关闭工单。', ephemeral: true });
       await interaction.deferUpdate();
-      return interaction.channel.send({ embeds: [new EmbedBuilder().setColor(0xe67e22).setTitle('🔒 确认关闭订单').setDescription('管理员请求关闭此订单。确认后原本的订单面板不会改变，并会在频道中显示关闭后的新面板。')], components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('shop:ticket:close:confirm').setLabel('确认关闭订单').setEmoji('🔒').setStyle(ButtonStyle.Danger), new ButtonBuilder().setCustomId('shop:ticket:close:cancel').setLabel('取消').setStyle(ButtonStyle.Secondary))] });
+      return interaction.channel.send({ embeds: [new EmbedBuilder().setColor(0xe67e22).setTitle('🔒 确认关闭工单').setDescription('关闭工单前需要二次确认。确认后原本的工单面板不会改变，并会在频道中显示关闭后的操作面板。')], components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('shop:ticket:close:confirm').setLabel('确认关闭工单').setEmoji('🔒').setStyle(ButtonStyle.Danger), new ButtonBuilder().setCustomId('shop:ticket:close:cancel').setLabel('取消').setEmoji('↩️').setStyle(ButtonStyle.Secondary))] });
     }
     if (action === 'close' && parts[3] === 'confirm') {
-      if (!manager) return interaction.reply({ content: '只有管理员可以确认关闭订单。', ephemeral: true });
+      if (!manager && !owner) return interaction.reply({ content: '只有开单者或管理员可以确认关闭工单。', ephemeral: true });
       ticket.status = 'closed'; ticket.closed = true; ticket.closedAt = Date.now(); saveTickets();
       return interaction.update({ content: '订单已关闭。原始订单面板保持不变；以下是新的关闭后操作面板。', embeds: [ticketEmbed(ticket)], components: ticketComponents(ticket) });
     }
