@@ -26,6 +26,8 @@ const tickets = new Map();
 const sessions = new Map();
 const browseSessions = new Map();
 const carts = new Map();
+const reviewTimers = new Map();
+const REVIEW_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 const shopCommand = new SlashCommandBuilder()
   .setName('shop')
@@ -405,6 +407,44 @@ function reviewPanelEmbed(ticket) {
 function reviewPanelComponents() {
   return [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('shop:ticket:review').setLabel('填写评价').setEmoji('⭐').setStyle(ButtonStyle.Primary))];
 }
+function clearReviewTimer(ticketId) {
+  if (reviewTimers.has(ticketId)) clearTimeout(reviewTimers.get(ticketId));
+  reviewTimers.delete(ticketId);
+}
+async function sendReviewResult(client, ticket, sourceChannel = null, automatic = false) {
+  const guild = client.guilds.cache.get(ticket.guildId) || await client.guilds.fetch(ticket.guildId).catch(() => null);
+  const configuredChannel = guild && getShop(ticket.guildId).reviewChannelId ? await guild.channels.fetch(getShop(ticket.guildId).reviewChannelId).catch(() => null) : null;
+  const target = configuredChannel?.isTextBased() ? configuredChannel : sourceChannel;
+  if (!target?.send) return false;
+  await target.send({ content: automatic ? `⭐ <@${ticket.buyerId}> 超过 24 小时未提交评价，系统已自动完成 5 星好评。` : `✅ <@${ticket.buyerId}> 已完成评价。`, embeds: [reviewResultEmbed(ticket)] }).catch(() => null);
+  return true;
+}
+function scheduleReview(client, ticket) {
+  clearReviewTimer(ticket.channelId);
+  if (ticket.review || !ticket.reviewDueAt) return;
+  const delay = Math.max(1000, ticket.reviewDueAt - Date.now());
+  reviewTimers.set(ticket.channelId, setTimeout(() => autoReview(client, ticket.channelId), delay));
+}
+async function autoReview(client, channelId) {
+  clearReviewTimer(channelId);
+  const ticket = tickets.get(channelId);
+  if (!ticket || ticket.review || !ticket.reviewDueAt) return;
+  if (ticket.reviewDueAt > Date.now()) return scheduleReview(client, ticket);
+  ticket.review = {
+    rating: 5,
+    comment: '超过 24 小时未评价，系统自动给予 5 星好评。',
+    reviewerId: 'system',
+    reviewerName: '系统自动评价',
+    reviewerAvatarUrl: client.user?.displayAvatarURL?.({ extension: 'png', size: 128 }),
+    createdAt: Date.now(),
+    automatic: true,
+  };
+  ticket.reviewDueAt = null;
+  saveTickets();
+  const guild = client.guilds.cache.get(ticket.guildId) || await client.guilds.fetch(ticket.guildId).catch(() => null);
+  const channel = guild ? await guild.channels.fetch(ticket.channelId).catch(() => null) : null;
+  await sendReviewResult(client, ticket, channel, true);
+}
 function reviewResultEmbed(ticket) {
   const reviewer = ticket.review.reviewerName || ticket.buyerName || '未知成员';
   const embed = new EmbedBuilder().setColor(0xf1c40f).setTitle('⭐ 商城顾客评价').setDescription('感谢顾客分享购买体验！').addFields(
@@ -637,8 +677,9 @@ async function handleShop(interaction) {
     const status = interaction.values[0];
     if (status === 'cancelled') return interaction.reply({ content: '管理员取消订单时请选择是否退款：', components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('shop:ticket-admin:cancel:refund').setLabel('取消并退款').setStyle(ButtonStyle.Success), new ButtonBuilder().setCustomId('shop:ticket-admin:cancel:norefund').setLabel('取消但不退款').setStyle(ButtonStyle.Danger))], ephemeral: true });
     ticket.status = status; ticket.closed = status === 'closed'; ticket.closedAt = status === 'closed' ? Date.now() : null; ticket.claimedBy = status === 'processing' ? (ticket.claimedBy || interaction.user.id) : ticket.claimedBy;
+    if (status === 'completed' && !ticket.review && !ticket.reviewDueAt) ticket.reviewDueAt = Date.now() + REVIEW_TIMEOUT_MS;
     saveTickets(); await refreshTicketPanel(ticket, interaction.guild);
-    if (status === 'completed') await interaction.channel.send({ content: `<@${ticket.buyerId}>`, embeds: [reviewPanelEmbed(ticket)], components: reviewPanelComponents() });
+    if (status === 'completed') { await interaction.channel.send({ content: `<@${ticket.buyerId}>`, embeds: [reviewPanelEmbed(ticket)], components: reviewPanelComponents() }); scheduleReview(interaction.client, ticket); }
     return interaction.update({ embeds: [ticketEmbed(ticket)], components: ticketAdminComponents(ticket) });
   }
   if (interaction.isUserSelectMenu?.() && interaction.customId === 'shop:ticket-admin:add-member') {
@@ -680,7 +721,7 @@ async function handleShop(interaction) {
     if (action === 'close' && parts[3] === 'cancel') return interaction.update({ content: '已取消关闭订单。', components: [] });
     if (action === 'complete') {
       if (!manager) return interaction.reply({ content: '只有管理员可以完成订单。', ephemeral: true });
-      ticket.status = 'completed'; ticket.completedAt = Date.now(); saveTickets();
+      ticket.status = 'completed'; ticket.completedAt = Date.now(); if (!ticket.review) ticket.reviewDueAt = Date.now() + REVIEW_TIMEOUT_MS; saveTickets(); scheduleReview(interaction.client, ticket);
       await refreshTicketPanel(ticket, interaction.guild);
       await interaction.channel.send({ content: `<@${ticket.buyerId}>`, embeds: [reviewPanelEmbed(ticket)], components: reviewPanelComponents() });
       return interaction.reply({ content: '订单已标记为完成，并已发送公开评价面板。', ephemeral: true });
@@ -703,6 +744,7 @@ async function handleShop(interaction) {
     if (action === 'coupon') return interaction.showModal(new ModalBuilder().setCustomId('shop:ticket:coupon-modal').setTitle('填写优惠券').addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('code').setLabel('优惠券代码').setPlaceholder('请输入管理员提供的代码').setStyle(TextInputStyle.Short).setRequired(true))));
     if (action === 'review') {
       if (!owner) return interaction.reply({ content: '只有开单者可以填写评价。', ephemeral: true });
+      if (ticket.review) return interaction.reply({ content: '这个订单已经完成评价。', ephemeral: true });
       return interaction.showModal(new ModalBuilder().setCustomId('shop:ticket:review-modal').setTitle('填写订单评价').addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('rating').setLabel('评分（1-5）').setStyle(TextInputStyle.Short).setRequired(true)), new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('comment').setLabel('评价内容').setStyle(TextInputStyle.Paragraph).setRequired(false))));
     }
     if (action === 'reopen') {
@@ -1043,10 +1085,12 @@ async function handleShop(interaction) {
       reviewerAvatarUrl: interaction.user.displayAvatarURL({ extension: 'png', size: 128 }),
       createdAt: Date.now(),
     };
+    ticket.reviewDueAt = null;
+    clearReviewTimer(ticket.channelId);
     saveTickets();
     await interaction.reply({ content: '评价已提交，谢谢你的反馈！', ephemeral: true });
-    const reviewChannel = getShop(interaction.guildId).reviewChannelId ? await interaction.guild.channels.fetch(getShop(interaction.guildId).reviewChannelId).catch(() => null) : null;
-    return (reviewChannel?.isTextBased() ? reviewChannel : interaction.channel).send({ embeds: [reviewResultEmbed(ticket)] });
+    await sendReviewResult(interaction.client, ticket, interaction.channel, false);
+    return interaction.followUp({ content: '✅ 已评价，评价结果已发送。', ephemeral: true });
   }
   if (interaction.isModalSubmit() && interaction.customId.startsWith('shop:modal:')) {
     if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
@@ -1077,6 +1121,17 @@ async function handleShop(interaction) {
 function setupShop(client) {
   loadData();
   loadTickets();
+  client.once('ready', () => {
+    let changed = false;
+    for (const ticket of tickets.values()) {
+      if (ticket.status === 'completed' && !ticket.review && !ticket.reviewDueAt && ticket.completedAt) {
+        ticket.reviewDueAt = Number(ticket.completedAt) + REVIEW_TIMEOUT_MS;
+        changed = true;
+      }
+      if (ticket.status === 'completed' && !ticket.review) scheduleReview(client, ticket);
+    }
+    if (changed) saveTickets();
+  });
   client.on('interactionCreate', (interaction) => handleShop(interaction).catch((error) => {
     console.error('Shop interaction failed:', error);
     const response = { content: '商城操作失败，请稍后再试。', ephemeral: true };
