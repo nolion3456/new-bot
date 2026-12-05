@@ -9,7 +9,10 @@ const { changeBalance, getBalance, getGuildData, formatMoney, parseMoney, roundM
 const dataDir = path.join(__dirname, '..', 'data');
 const taxDataFile = path.join(dataDir, 'transfer-tax.json');
 const taxSettings = new Map();
-const botManagerId = String(process.env.BOT_MANAGER_ID || '').trim();
+const botManagerIds = String(process.env.BOT_MANAGER_ID || '')
+  .split(/[\s,;]+/)
+  .map((id) => id.trim())
+  .filter(Boolean);
 
 const transferCommand = new SlashCommandBuilder()
   .setName('transfer')
@@ -27,13 +30,20 @@ const transferTaxCommand = new SlashCommandBuilder()
     { name: '查看当前设置', value: 'view' },
   ))
   .addStringOption((option) => option.setName('rate').setDescription('税率百分比，例如 5 或 2.5；设置操作必填').setRequired(false))
-  .addUserOption((option) => option.setName('recipient').setDescription('收取税额的成员；设置操作必填').setRequired(false));
+  .addUserOption((option) => option.setName('recipient').setDescription('收取税额的第 1 位成员；设置操作至少填写 1 位').setRequired(false))
+  .addUserOption((option) => option.setName('recipient2').setDescription('收取税额的第 2 位成员（可选）').setRequired(false))
+  .addUserOption((option) => option.setName('recipient3').setDescription('收取税额的第 3 位成员（可选）').setRequired(false));
 
 function loadTaxData() {
   try {
     const raw = JSON.parse(fs.readFileSync(taxDataFile, 'utf8'));
     for (const [guildId, value] of Object.entries(raw)) {
-      if (value?.recipientId && Number.isFinite(Number(value.rate))) taxSettings.set(guildId, { rate: Math.max(0, Math.min(100, Number(value.rate))), recipientId: String(value.recipientId) });
+      const recipientIds = Array.isArray(value?.recipientIds)
+        ? value.recipientIds.map(String).filter(Boolean)
+        : (value?.recipientId ? [String(value.recipientId)] : []);
+      if (recipientIds.length && Number.isFinite(Number(value.rate))) {
+        taxSettings.set(guildId, { rate: Math.max(0, Math.min(100, Number(value.rate))), recipientIds: [...new Set(recipientIds)].slice(0, 3) });
+      }
     }
   } catch (error) {
     if (error.code !== 'ENOENT') console.error('Failed to load transfer tax settings:', error.message);
@@ -48,11 +58,13 @@ function saveTaxData() {
 }
 
 function canManageTransferTax(interaction) {
-  return Boolean(interaction.guild && (interaction.guild.ownerId === interaction.user.id || (botManagerId && botManagerId === interaction.user.id)));
+  return Boolean(interaction.guild && (interaction.guild.ownerId === interaction.user.id || botManagerIds.includes(interaction.user.id)));
 }
 
 function getTaxSetting(guildId) {
-  return taxSettings.get(guildId) || { rate: 0, recipientId: null };
+  const setting = taxSettings.get(guildId);
+  if (!setting) return { rate: 0, recipientIds: [] };
+  return { rate: setting.rate, recipientIds: setting.recipientIds || (setting.recipientId ? [setting.recipientId] : []) };
 }
 
 function taxSettingEmbed(guild, title = '转账收税设置') {
@@ -62,7 +74,7 @@ function taxSettingEmbed(guild, title = '转账收税设置') {
     .setTitle(`💸 ${title}`)
     .addFields(
       { name: '当前税率', value: `${formatMoney(setting.rate)}%`, inline: true },
-      { name: '收税成员', value: setting.recipientId ? `<@${setting.recipientId}>` : '未设置', inline: true },
+      { name: '收税成员', value: setting.recipientIds.length ? setting.recipientIds.map((id) => `<@${id}>`).join('、') : '未设置', inline: true },
     )
     .setFooter({ text: '税额由转账人额外承担，收款人仍收到完整转账金额' })
     .setTimestamp();
@@ -93,11 +105,20 @@ async function handleTransferInteraction(interaction) {
     actorId: interaction.user.id,
     actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)`,
   });
-  if (tax > 0 && taxSetting.recipientId) changeBalance(interaction.guildId, taxSetting.recipientId, tax, {
-    reason: `成员转账税（来自 ${interaction.user.tag}）`,
-    actorId: interaction.user.id,
-    actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)`,
-  });
+  if (tax > 0 && taxSetting.recipientIds.length) {
+    const taxCents = Math.round(tax * 100);
+    const baseCents = Math.floor(taxCents / taxSetting.recipientIds.length);
+    let remainder = taxCents % taxSetting.recipientIds.length;
+    for (const recipientId of taxSetting.recipientIds) {
+      const recipientTax = (baseCents + (remainder-- > 0 ? 1 : 0)) / 100;
+      if (recipientTax <= 0) continue;
+      changeBalance(interaction.guildId, recipientId, recipientTax, {
+        reason: `成员转账税（来自 ${interaction.user.tag}）`,
+        actorId: interaction.user.id,
+        actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)`,
+      });
+    }
+  }
   const recipientBalanceAfter = getBalance(interaction.guildId, recipient.id);
   const embed = new EmbedBuilder()
     .setColor(0x3498db)
@@ -106,7 +127,7 @@ async function handleTransferInteraction(interaction) {
       { name: '转账人', value: `${interaction.user.tag} (<@${interaction.user.id}>)`, inline: false },
       { name: '收款人', value: `${recipient.tag} (<@${recipient.id}>)`, inline: false },
       { name: '转账数量', value: `${formatMoney(amount)} ${currency}`, inline: true },
-      { name: '转账税额', value: tax > 0 ? `${formatMoney(tax)} ${currency} → <@${taxSetting.recipientId}>` : '未收税', inline: true },
+      { name: '转账税额', value: tax > 0 ? `${formatMoney(tax)} ${currency} → ${taxSetting.recipientIds.map((id) => `<@${id}>`).join('、')}` : '未收税', inline: true },
       { name: '实际扣除', value: `${formatMoney(totalCost)} ${currency}`, inline: true },
       { name: '转账人余额', value: `${formatMoney(senderResult.after)} ${currency}`, inline: true },
       { name: '转账原因', value: reason || '未填写', inline: false },
@@ -143,13 +164,16 @@ async function handleTransferTaxInteraction(interaction) {
     return interaction.reply({ embeds: [taxSettingEmbed(interaction.guild, '转账税已关闭')] });
   }
   const rateText = interaction.options.getString('rate');
-  const recipient = interaction.options.getUser('recipient');
+  const recipients = ['recipient', 'recipient2', 'recipient3']
+    .map((name) => interaction.options.getUser(name))
+    .filter(Boolean);
   const rate = rateText === null ? null : Number(rateText);
   if (rate === null || !Number.isFinite(rate) || rate < 0 || rate > 100 || !/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(String(rateText).trim())) return interaction.reply({ content: '税率必须是 0 至 100 之间、最多两位小数的百分比，例如 `5` 或 `2.5`。', ephemeral: true });
-  if (!recipient || recipient.bot) return interaction.reply({ content: '请指定有效的收税成员，不能设置机器人收税。', ephemeral: true });
-  const recipientMember = await interaction.guild.members.fetch(recipient.id).catch(() => null);
-  if (!recipientMember) return interaction.reply({ content: '收税成员必须在当前服务器内。', ephemeral: true });
-  taxSettings.set(interaction.guildId, { rate: roundMoney(rate), recipientId: recipient.id });
+  if (!recipients.length || recipients.some((recipient) => recipient.bot)) return interaction.reply({ content: '请至少指定一名有效的收税成员，不能设置机器人收税。', ephemeral: true });
+  const uniqueRecipients = [...new Map(recipients.map((recipient) => [recipient.id, recipient])).values()];
+  const recipientMembers = await Promise.all(uniqueRecipients.map((recipient) => interaction.guild.members.fetch(recipient.id).catch(() => null)));
+  if (recipientMembers.some((member) => !member)) return interaction.reply({ content: '所有收税成员都必须在当前服务器内。', ephemeral: true });
+  taxSettings.set(interaction.guildId, { rate: roundMoney(rate), recipientIds: uniqueRecipients.map((recipient) => recipient.id) });
   saveTaxData();
   return interaction.reply({ embeds: [taxSettingEmbed(interaction.guild, '转账税设置成功')] });
 }

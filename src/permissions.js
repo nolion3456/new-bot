@@ -5,7 +5,13 @@ const { PermissionFlagsBits } = require('discord.js');
  * 服务器拥有者始终视为最高权限管理员。
  */
 function canManageGuild(interaction) {
-  if (!interaction?.inGuild?.() || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return false;
+  if (!interaction?.inGuild?.()) return false;
+  const botManagerIds = String(process.env.BOT_MANAGER_ID || '')
+    .split(/[\s,;]+/)
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (botManagerIds.includes(interaction.user?.id)) return true;
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return false;
   const guild = interaction.guild;
   if (guild.ownerId === interaction.user?.id) return true;
   const member = interaction.member;

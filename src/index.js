@@ -107,8 +107,7 @@ const commands = [
   new SlashCommandBuilder().setName('help').setDescription('查看可用指令'),
   new SlashCommandBuilder()
     .setName('audit-channel')
-    .setDescription('设置服务器审计日志频道（管理员）')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString()),
+    .setDescription('设置服务器审计日志频道（管理员）'),
   balanceCommand,
   balanceNameCommand,
   miniTotalCommand,
