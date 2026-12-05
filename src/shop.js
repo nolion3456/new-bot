@@ -19,6 +19,7 @@ const {
 } = require('discord.js');
 const { canManageGuild } = require('./permissions');
 const { changeBalance, changeMajorBalance, getBalance, getMajorBalance, getGuildData, formatMoney, parseMoney } = require('./balance');
+const { awardTicketPerformance } = require('./workcheck');
 
 const dataDir = path.join(__dirname, '..', 'data');
 const dataFile = path.join(dataDir, 'shop.json');
@@ -34,7 +35,7 @@ const shopCommand = new SlashCommandBuilder()
   .setName('shop')
   .setDescription('管理员设置并发布商城面板')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString());
-const ticketCommand = new SlashCommandBuilder().setName('ticket').setDescription('设置并发布独立工单面板，或管理当前工单').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString());
+const ticketCommand = new SlashCommandBuilder().setName('ticket').setDescription('设置并发布独立工单面板，或管理当前工单');
 
 function defaultShop() {
   return {
@@ -155,6 +156,11 @@ async function sanitizeShopSettings(guild, shop) {
 }
 function isManager(interaction) {
   return canManageGuild(interaction);
+}
+function isTicketStaff(interaction) {
+  if (isManager(interaction)) return true;
+  const targets = getShop(interaction.guildId).supportTargets || [];
+  return targets.some((entry) => (entry.type === 'user' && entry.id === interaction.user.id) || (entry.type === 'role' && interaction.member?.roles?.cache?.has(entry.id)));
 }
 function key(interaction) { return `${interaction.guildId}:${interaction.user.id}`; }
 function selectedProduct(shop, id) { return shop.products.find((product) => product.id === String(id)); }
@@ -601,9 +607,12 @@ async function handleShop(interaction) {
     return interaction.editReply({ embeds: [adminEmbed(shop)], components: adminComponents(shop) });
   }
   if (interaction.isChatInputCommand() && interaction.commandName === 'ticket') {
-    if (!isManager(interaction)) return interaction.reply({ content: '只有管理员可以使用 `/ticket`。', ephemeral: true });
     const ticket = tickets.get(interaction.channelId);
-    if (ticket) return interaction.reply({ embeds: [ticketEmbed(ticket)], components: ticketAdminComponents(ticket), ephemeral: true });
+    if (ticket) {
+      if (!isTicketStaff(interaction)) return interaction.reply({ content: '只有管理员或指定客服可以管理当前工单。', ephemeral: true });
+      return interaction.reply({ embeds: [ticketEmbed(ticket)], components: ticketAdminComponents(ticket), ephemeral: true });
+    }
+    if (!isManager(interaction)) return interaction.reply({ content: '只有管理员可以设置 `/ticket`。', ephemeral: true });
     const shop = await sanitizeShopSettings(interaction.guild, getShop(interaction.guildId));
     return interaction.reply({ embeds: [ticketSettingsEmbed(shop)], components: ticketSettingsComponents(shop), ephemeral: true });
   }
@@ -683,7 +692,7 @@ async function handleShop(interaction) {
     return interaction.reply({ content: `工单已创建：<#${channel.id}>`, ephemeral: true });
   }
   if (interaction.isButton() && interaction.customId.startsWith('shop:ticket-admin:')) {
-    if (!isManager(interaction)) return interaction.reply({ content: '只有管理员可以操作工单管理面板。', ephemeral: true });
+    if (!isTicketStaff(interaction)) return interaction.reply({ content: '只有管理员或指定客服可以操作工单管理面板。', ephemeral: true });
     const ticket = tickets.get(interaction.channelId);
     if (!ticket) return interaction.reply({ content: '找不到这个工单记录。', ephemeral: true });
     const parts = interaction.customId.split(':');
@@ -704,19 +713,21 @@ async function handleShop(interaction) {
     return interaction.reply({ content: '请使用状态下拉菜单调整订单状态。', ephemeral: true });
   }
   if (interaction.isStringSelectMenu() && interaction.customId === 'shop:ticket-admin:status') {
-    if (!isManager(interaction)) return interaction.reply({ content: '只有管理员可以调整工单状态。', ephemeral: true });
+    if (!isTicketStaff(interaction)) return interaction.reply({ content: '只有管理员或指定客服可以调整工单状态。', ephemeral: true });
     const ticket = tickets.get(interaction.channelId);
     if (!ticket) return interaction.reply({ content: '找不到这个工单记录。', ephemeral: true });
     const status = interaction.values[0];
     if (status === 'cancelled') return interaction.reply({ content: '管理员取消订单时请选择是否退款：', components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('shop:ticket-admin:cancel:refund').setLabel('取消并退款').setStyle(ButtonStyle.Success), new ButtonBuilder().setCustomId('shop:ticket-admin:cancel:norefund').setLabel('取消但不退款').setStyle(ButtonStyle.Danger))], ephemeral: true });
     ticket.status = status; ticket.closed = status === 'closed'; ticket.closedAt = status === 'closed' ? Date.now() : null; ticket.claimedBy = status === 'processing' ? (ticket.claimedBy || interaction.user.id) : ticket.claimedBy;
+    const performance = status === 'closed' ? awardTicketPerformance(interaction.guildId, interaction.user.id, ticket) : null;
     if (status === 'completed' && !ticket.review && !ticket.reviewDueAt) ticket.reviewDueAt = Date.now() + REVIEW_TIMEOUT_MS;
     saveTickets(); await refreshTicketPanel(ticket, interaction.guild);
     if (status === 'completed') { await interaction.channel.send({ content: `<@${ticket.buyerId}>`, embeds: [reviewPanelEmbed(ticket)], components: reviewPanelComponents() }); scheduleReview(interaction.client, ticket); }
+    if (performance?.awarded) await interaction.channel.send({ content: `🏆 <@${interaction.user.id}> 获得工单业绩奖励：${formatMoney(performance.reward)} ${performance.currency === 'mini' ? getGuildData(interaction.guildId).name : '余额'}。` });
     return interaction.update({ embeds: [ticketEmbed(ticket)], components: ticketAdminComponents(ticket) });
   }
   if (interaction.isUserSelectMenu?.() && interaction.customId === 'shop:ticket-admin:add-member') {
-    if (!isManager(interaction)) return interaction.reply({ content: '只有管理员可以添加成员。', ephemeral: true });
+    if (!isTicketStaff(interaction)) return interaction.reply({ content: '只有管理员或指定客服可以添加成员。', ephemeral: true });
     const ticket = tickets.get(interaction.channelId);
     if (!ticket) return interaction.reply({ content: '找不到这个工单记录。', ephemeral: true });
     const memberId = interaction.values[0];
@@ -729,7 +740,7 @@ async function handleShop(interaction) {
     if (!ticket) return interaction.reply({ content: '找不到这个工单记录。', ephemeral: true });
     const parts = interaction.customId.split(':');
     const action = parts[2];
-    const manager = isManager(interaction);
+    const manager = isTicketStaff(interaction);
     const owner = interaction.user.id === ticket.buyerId;
     if (!manager && !owner) return interaction.reply({ content: '只有购买成员或管理员可以操作这个工单。', ephemeral: true });
     if (action === 'claim') {
@@ -748,7 +759,10 @@ async function handleShop(interaction) {
     }
     if (action === 'close' && parts[3] === 'confirm') {
       if (!manager && !owner) return interaction.reply({ content: '只有开单者或管理员可以确认关闭工单。', ephemeral: true });
-      ticket.status = 'closed'; ticket.closed = true; ticket.closedAt = Date.now(); saveTickets();
+      ticket.status = 'closed'; ticket.closed = true; ticket.closedAt = Date.now();
+      const performance = awardTicketPerformance(interaction.guildId, interaction.user.id, ticket);
+      saveTickets();
+      if (performance.awarded) await interaction.channel.send({ content: `🏆 <@${interaction.user.id}> 获得工单业绩奖励：${formatMoney(performance.reward)} ${performance.currency === 'mini' ? getGuildData(interaction.guildId).name : '余额'}。` });
       return interaction.update({ content: '订单已关闭。原始订单面板保持不变；以下是新的关闭后操作面板。', embeds: [ticketEmbed(ticket)], components: ticketComponents(ticket) });
     }
     if (action === 'close' && parts[3] === 'cancel') return interaction.update({ content: '已取消关闭订单。', components: [] });
