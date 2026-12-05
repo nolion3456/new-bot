@@ -12,6 +12,7 @@ const {
   SlashCommandBuilder,
   StringSelectMenuBuilder,
   StringSelectMenuOptionBuilder,
+  RoleSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
   UserSelectMenuBuilder,
@@ -44,6 +45,7 @@ function defaultShop() {
     recordChannelId: null,
     reviewChannelId: null,
     ticketOptions: [{ id: 'support', label: '一般咨询', description: '需要管理员协助处理的问题' }],
+    supportTargets: [],
     coupons: [],
   };
 }
@@ -80,6 +82,7 @@ function loadData() {
         ticketOptions: Array.isArray(shop.ticketOptions) && shop.ticketOptions.length
           ? shop.ticketOptions.slice(0, 25).map((item, index) => ({ id: String(item.id || `option-${index + 1}`).slice(0, 80), label: String(item.label || `工单选项 ${index + 1}`).slice(0, 100), description: String(item.description || '点击创建工单').slice(0, 100) }))
           : defaultShop().ticketOptions,
+        supportTargets: Array.isArray(shop.supportTargets) ? shop.supportTargets.filter((entry) => ['user', 'role'].includes(entry.type)).slice(0, 3) : [],
         coupons: (shop.coupons || []).map((coupon) => ({ ...coupon, usedBy: coupon.usedBy || [], expiresAt: coupon.expiresAt ? Number(coupon.expiresAt) : null })),
       });
     }
@@ -234,6 +237,7 @@ function ticketSettingsEmbed(shop) {
     { name: '下拉选项', value: (shop.ticketOptions || []).map((item) => `• ${item.label}｜${item.description}`).join('\n').slice(0, 1024) || '未设置', inline: false },
     { name: '创建分类', value: shop.ticketCategoryId ? `<#${shop.ticketCategoryId}>` : '未设置（使用频道默认位置）', inline: true },
     { name: '记录频道', value: shop.recordChannelId ? `<#${shop.recordChannelId}>` : '未设置（不会发送记录）', inline: true },
+    { name: '客服人员/身份组', value: shop.supportTargets?.length ? shop.supportTargets.map((entry) => entry.type === 'role' ? `<@&${entry.id}>` : `<@${entry.id}>`).join('、') : '未设置（使用服务器管理员权限）', inline: false },
   );
 }
 function ticketSettingsComponents(shop) {
@@ -242,7 +246,9 @@ function ticketSettingsComponents(shop) {
   const record = new ChannelSelectMenuBuilder().setCustomId('shop:ticket-settings:record').setPlaceholder('🧾 选择记录保存频道').setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement);
   if (shop.recordChannelId) record.setDefaultChannels(shop.recordChannelId);
   return [
-    new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('shop:ticket-settings:options').setLabel('编辑下拉选项').setEmoji('📝').setStyle(ButtonStyle.Primary), new ButtonBuilder().setCustomId('shop:ticket-settings:publish').setLabel('发布工单面板').setEmoji('📨').setStyle(ButtonStyle.Success)),
+    new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('shop:ticket-settings:options').setLabel('编辑下拉选项').setEmoji('📝').setStyle(ButtonStyle.Primary), new ButtonBuilder().setCustomId('shop:ticket-settings:clear-support').setLabel('清空客服').setEmoji('🧹').setStyle(ButtonStyle.Danger), new ButtonBuilder().setCustomId('shop:ticket-settings:publish').setLabel('发布工单面板').setEmoji('📨').setStyle(ButtonStyle.Success)),
+    new ActionRowBuilder().addComponents(new UserSelectMenuBuilder().setCustomId('shop:ticket-settings:users').setPlaceholder('👤 设置客服人员（最多共 3 个）').setMinValues(0).setMaxValues(3)),
+    new ActionRowBuilder().addComponents(new RoleSelectMenuBuilder().setCustomId('shop:ticket-settings:roles').setPlaceholder('🛡️ 设置客服身份组（最多共 3 个）').setMinValues(0).setMaxValues(3)),
     new ActionRowBuilder().addComponents(category),
     new ActionRowBuilder().addComponents(record),
   ];
@@ -548,6 +554,9 @@ async function createTicket(interaction, ticket) {
     { id: ticket.buyerId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles] },
     { id: interaction.client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageChannels, PermissionFlagsBits.AttachFiles] },
   ];
+  for (const target of shop.supportTargets || []) {
+    overwrites.push({ id: target.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles] });
+  }
   for (const role of interaction.guild.roles.cache.values()) if (role.permissions.has(PermissionFlagsBits.ManageGuild)) overwrites.push({ id: role.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles] });
   const channel = await interaction.guild.channels.create({ name: ticketName(ticket), type: ChannelType.GuildText, parent: shop.ticketCategoryId || undefined, permissionOverwrites: overwrites });
   ticket.channelId = channel.id;
@@ -618,12 +627,35 @@ async function handleShop(interaction) {
     await interaction.channel.send({ embeds: [standaloneTicketEmbed(shop)], components: standaloneTicketComponents(shop) });
     return interaction.update({ content: '工单面板已发布到当前频道。', embeds: [], components: [] });
   }
+  if (interaction.isButton() && interaction.customId === 'shop:ticket-settings:clear-support') {
+    if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
+    const shop = getShop(interaction.guildId);
+    shop.supportTargets = [];
+    saveData();
+    return interaction.update({ embeds: [ticketSettingsEmbed(shop)], components: ticketSettingsComponents(shop) });
+  }
   if (interaction.isChannelSelectMenu?.() && interaction.customId.startsWith('shop:ticket-settings:')) {
     if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
     const shop = getShop(interaction.guildId);
     const type = interaction.customId.split(':')[2];
     if (type === 'category') shop.ticketCategoryId = interaction.values[0] || null;
     if (type === 'record') shop.recordChannelId = interaction.values[0] || null;
+    saveData();
+    return interaction.update({ embeds: [ticketSettingsEmbed(shop)], components: ticketSettingsComponents(shop) });
+  }
+  if (interaction.isUserSelectMenu?.() && interaction.customId === 'shop:ticket-settings:users') {
+    if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
+    const shop = getShop(interaction.guildId);
+    const roles = shop.supportTargets.filter((entry) => entry.type === 'role');
+    shop.supportTargets = [...roles, ...interaction.values.slice(0, Math.max(0, 3 - roles.length)).map((id) => ({ type: 'user', id }))].slice(0, 3);
+    saveData();
+    return interaction.update({ embeds: [ticketSettingsEmbed(shop)], components: ticketSettingsComponents(shop) });
+  }
+  if (interaction.isRoleSelectMenu?.() && interaction.customId === 'shop:ticket-settings:roles') {
+    if (!isManager(interaction)) return interaction.reply({ content: '你需要“管理服务器”权限。', ephemeral: true });
+    const shop = getShop(interaction.guildId);
+    const users = shop.supportTargets.filter((entry) => entry.type === 'user');
+    shop.supportTargets = [...users, ...interaction.values.slice(0, Math.max(0, 3 - users.length)).map((id) => ({ type: 'role', id }))].slice(0, 3);
     saveData();
     return interaction.update({ embeds: [ticketSettingsEmbed(shop)], components: ticketSettingsComponents(shop) });
   }

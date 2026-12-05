@@ -25,6 +25,7 @@ const { shopCommand, ticketCommand, setupShop } = require('./shop');
 const { canManageGuild } = require('./permissions');
 const { redPacketCommand, setupRedPackets, setRedPacketAuditSender } = require('./redpacket');
 const { blacklistCommand, setupBlacklist, setBlacklistAuditSender, isBlacklisted, getBlacklistEntry } = require('./blacklist');
+const { workcheckCommand, setupWorkcheck } = require('./workcheck');
 const token = process.env.DISCORD_TOKEN;
 const priorityGuildIds = [...new Set(String(process.env.DISCORD_GUILD_IDS || process.env.DISCORD_GUILD_ID || '')
   .split(/[\s,;]+/)
@@ -119,6 +120,7 @@ const commands = [
   ticketCommand,
   redPacketCommand,
   blacklistCommand,
+  workcheckCommand,
 ].map((command) => command.toJSON());
 
 const client = new Client({
@@ -785,6 +787,7 @@ setupTransfers(client);
 setupExchange(client);
 setupShop(client);
 setupRedPackets(client);
+setupWorkcheck(client);
 client.login(token).catch((error) => {
   console.error('Discord login failed:', error?.message || error);
   process.exitCode = 1;
