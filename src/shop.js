@@ -373,9 +373,10 @@ function takeRandomInfo(product, quantity) {
   return selected;
 }
 function safeChannelName(value) {
-  return String(value || 'user').toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').slice(0, 70) || 'user';
+  return String(value || 'user').trim().replace(/[^\p{L}\p{N}_-]/gu, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 70) || 'user';
 }
 function ticketName(ticket, status = 'open') {
+  if (ticket.generic) return `${safeChannelName(ticket.buyerName)}-${safeChannelName(ticket.optionLabel || '工单')}`.slice(0, 100);
   const prefix = status === 'processing' ? '处理中' : '购买物品';
   return `${prefix}-${safeChannelName(ticket.buyerName)}`.slice(0, 100);
 }
@@ -559,7 +560,7 @@ async function createTicket(interaction, ticket) {
   return channel;
 }
 function activeTicketForUser(guildId, userId) {
-  return [...tickets.values()].find((ticket) => ticket.guildId === guildId && ticket.buyerId === userId && !['closed', 'cancelled'].includes(ticketStatus(ticket)));
+  return [...tickets.values()].find((ticket) => ticket.generic && ticket.guildId === guildId && ticket.buyerId === userId && !['closed', 'cancelled'].includes(ticketStatus(ticket)));
 }
 async function refreshTicketPanel(ticket, guild) {
   const channel = await guild.channels.fetch(ticket.channelId).catch(() => null);
