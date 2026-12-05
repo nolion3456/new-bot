@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const {
   AuditLogEvent,
@@ -61,6 +63,8 @@ const enabledAuditEventsByGuild = new Map();
 const selectedAuditChannelByUser = new Map();
 const recentAuditDeliveries = new Map();
 const inviteSnapshotsByGuild = new Map();
+const persistedAuditGuilds = new Set();
+const auditConfigFile = path.join(__dirname, '..', 'data', 'audit-config.json');
 
 async function refreshInviteSnapshot(guild) {
   const invites = await guild.invites.fetch().catch(() => null);
@@ -197,6 +201,57 @@ function setEventsForChannel(guildIdValue, channelId, events) {
   auditEventsByChannelByGuild.get(guildIdValue).set(channelId, new Set(events));
 }
 
+function saveAuditConfigs() {
+  try {
+    fs.mkdirSync(path.dirname(auditConfigFile), { recursive: true });
+    const data = {};
+    const guildIds = new Set([
+      ...persistedAuditGuilds,
+      ...auditChannelsByGuild.keys(),
+      ...enabledAuditEventsByGuild.keys(),
+      ...auditEventsByChannelByGuild.keys(),
+    ]);
+    for (const guildId of guildIds) {
+      const channelEvents = {};
+      for (const [channelId, events] of auditEventsByChannelByGuild.get(guildId) || []) {
+        channelEvents[channelId] = [...events];
+      }
+      data[guildId] = {
+        channelIds: auditChannelsByGuild.get(guildId) || [],
+        channelEvents,
+        enabledEvents: [...(enabledAuditEventsByGuild.get(guildId) || defaultAuditEvents)],
+      };
+    }
+    const temporary = `${auditConfigFile}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify(data, null, 2));
+    fs.renameSync(temporary, auditConfigFile);
+  } catch (error) {
+    console.error('Failed to save audit configuration:', error.message);
+  }
+}
+
+function loadAuditConfigs() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(auditConfigFile, 'utf8'));
+    for (const [guildId, config] of Object.entries(raw)) {
+      const channelIds = Array.isArray(config.channelIds) ? config.channelIds.slice(0, maxAuditChannels) : [];
+      if (channelIds.length) auditChannelsByGuild.set(guildId, channelIds);
+      const channelMap = new Map();
+      for (const [channelId, events] of Object.entries(config.channelEvents || {})) {
+        channelMap.set(channelId, new Set((Array.isArray(events) ? events : []).filter((event) => defaultAuditEvents.has(event))));
+      }
+      if (channelMap.size) auditEventsByChannelByGuild.set(guildId, channelMap);
+      const enabled = (Array.isArray(config.enabledEvents) ? config.enabledEvents : []).filter((event) => defaultAuditEvents.has(event));
+      enabledAuditEventsByGuild.set(guildId, new Set(enabled.length ? enabled : defaultAuditEvents));
+      persistedAuditGuilds.add(guildId);
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Failed to load audit configuration:', error.message);
+  }
+}
+
+loadAuditConfigs();
+
 function configEmbed(guildIdValue, channelIds) {
   const channelSummary = channelIds.length
     ? channelIds.map((id) => {
@@ -209,7 +264,7 @@ function configEmbed(guildIdValue, channelIds) {
   return new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('后台审计频道配置')
-    .setDescription(`当前配置 ${channelIds.length}/${maxAuditChannels} 个频道。请勿删除此配置消息，否则机器人可能无法在重启后恢复设置。`)
+    .setDescription(`当前配置 ${channelIds.length}/${maxAuditChannels} 个频道。配置已自动保存，重启机器人后会自动恢复。` )
     .addFields(
       { name: '频道与日志类型', value: channelSummary },
     )
@@ -218,6 +273,8 @@ function configEmbed(guildIdValue, channelIds) {
 }
 
 async function persistGuildConfig(guild, fallbackChannelId = null) {
+  persistedAuditGuilds.add(guild.id);
+  saveAuditConfigs();
   const channelIds = auditChannelsByGuild.get(guild.id) || [];
   const targetChannelId = channelIds[0] || fallbackChannelId;
   if (!targetChannelId) return;
@@ -229,6 +286,7 @@ async function persistGuildConfig(guild, fallbackChannelId = null) {
 }
 
 async function restoreGuildConfig(guild) {
+  if (persistedAuditGuilds.has(guild.id)) return;
   const candidates = guild.channels.cache.filter(
     (channel) => channel.type === ChannelType.GuildText || channel.type === ChannelType.GuildAnnouncement,
   );
@@ -266,6 +324,8 @@ async function restoreGuildConfig(guild) {
   const restoredEvents = new Set(savedEvents.length ? savedEvents : defaultAuditEvents);
   if (isLegacyConfig) for (const event of moderationAuditEvents) restoredEvents.add(event);
   enabledAuditEventsByGuild.set(guild.id, restoredEvents);
+  persistedAuditGuilds.add(guild.id);
+  saveAuditConfigs();
   if (!isCurrentConfig) {
     for (const channelId of ids) setEventsForChannel(guild.id, channelId, restoredEvents);
     await persistGuildConfig(guild);
