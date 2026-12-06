@@ -8,6 +8,7 @@ const {
   ChannelType,
   EmbedBuilder,
   ModalBuilder,
+  PermissionFlagsBits,
   RoleSelectMenuBuilder,
   SlashCommandBuilder,
   TextInputBuilder,
@@ -15,7 +16,6 @@ const {
   UserSelectMenuBuilder,
 } = require('discord.js');
 const { changeBalance, changeMajorBalance, getGuildData, formatMoney, parseMoney } = require('./balance');
-const { canManageGuild } = require('./permissions');
 
 const dataDir = path.join(__dirname, '..', 'data');
 const dataFile = path.join(dataDir, 'workcheck.json');
@@ -25,7 +25,7 @@ const UTC8_OFFSET_MS = 8 * 60 * 60 * 1000;
 
 const workcheckCommand = new SlashCommandBuilder()
   .setName('workcheck')
-  .setDescription('设置管理员上班打卡面板（需要管理服务器权限）');
+  .setDescription('设置管理员上班打卡面板（需要管理员权限）');
 
 function defaultConfig() {
   return { admins: [], weeklyTarget: 5, reward: 0, currency: 'major', ticketReward: 0, ticketCurrency: 'major', logChannelId: null, records: {}, ticketStats: {} };
@@ -68,7 +68,14 @@ function awardTicketPerformance(guildId, userId, ticket) {
   return { awarded: reward > 0, duration, reward, currency, after: result?.after };
 }
 function key(interaction) { return `${interaction.guildId}:${interaction.user.id}`; }
-function canManageWorkcheck(interaction) { return canManageGuild(interaction); }
+function canManageWorkcheck(interaction) {
+  if (!interaction?.inGuild?.()) return false;
+  const botManagerIds = String(process.env.BOT_MANAGER_ID || '')
+    .split(/[\s,;]+/)
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return botManagerIds.includes(interaction.user?.id) || Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.Administrator));
+}
 function localDayKey(date = new Date()) { return new Date(date.getTime() + UTC8_OFFSET_MS).toISOString().slice(0, 10); }
 function weekKey(dayKey) {
   const date = new Date(`${dayKey}T00:00:00.000Z`);
@@ -82,7 +89,7 @@ function isAuthorized(member, config) {
 }
 function settingsEmbed(guild, config) {
   const admins = config.admins.length ? config.admins.map((entry) => entry.type === 'role' ? `<@&${entry.id}>` : `<@${entry.id}>`).join('、') : '尚未设置';
-  return new EmbedBuilder().setColor(0x2ecc71).setTitle('🕘 管理员上班打卡设置').setDescription('这是拥有管理服务器权限管理员的私密设置面板。设置完成后点击确认，会在当前频道发布公开打卡面板。').addFields(
+  return new EmbedBuilder().setColor(0x2ecc71).setTitle('🕘 管理员上班打卡设置').setDescription('这是拥有 Discord“管理员”权限成员的私密设置面板。设置完成后点击确认，会在当前频道发布公开打卡面板。').addFields(
     { name: '可打卡管理员', value: admins.slice(0, 1024), inline: false },
     { name: '每周目标', value: `${config.weeklyTarget} 次`, inline: true },
     { name: '每周完成奖励', value: `${formatMoney(config.reward)} ${currencyName(guild.id, config.currency)}`, inline: true },
@@ -131,13 +138,13 @@ function durationText(milliseconds) {
 }
 async function handleWorkcheck(interaction) {
   if (interaction.isChatInputCommand() && interaction.commandName === 'workcheck') {
-    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理服务器”权限才能设置管理员上班打卡。', ephemeral: true });
+    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理员”权限才能设置管理员上班打卡。', ephemeral: true });
     const config = getConfig(interaction.guildId);
     sessions.set(key(interaction), JSON.parse(JSON.stringify(config)));
     return interaction.reply({ embeds: [settingsEmbed(interaction.guild, sessions.get(key(interaction)))], components: settingsComponents(sessions.get(key(interaction))), ephemeral: true });
   }
   if (interaction.isUserSelectMenu() && interaction.customId === 'workcheck:users') {
-    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理服务器”权限才能设置打卡管理员。', ephemeral: true });
+    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理员”权限才能设置打卡管理员。', ephemeral: true });
     const session = sessions.get(key(interaction));
     if (!session) return interaction.reply({ content: '设置面板已过期，请重新使用 `/workcheck`。', ephemeral: true });
     const roles = session.admins.filter((entry) => entry.type === 'role');
@@ -145,7 +152,7 @@ async function handleWorkcheck(interaction) {
     return interaction.update({ embeds: [settingsEmbed(interaction.guild, session)], components: settingsComponents(session) });
   }
   if (interaction.isRoleSelectMenu() && interaction.customId === 'workcheck:roles') {
-    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理服务器”权限才能设置打卡管理员。', ephemeral: true });
+    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理员”权限才能设置打卡管理员。', ephemeral: true });
     const session = sessions.get(key(interaction));
     if (!session) return interaction.reply({ content: '设置面板已过期，请重新使用 `/workcheck`。', ephemeral: true });
     const users = session.admins.filter((entry) => entry.type === 'user');
@@ -153,20 +160,20 @@ async function handleWorkcheck(interaction) {
     return interaction.update({ embeds: [settingsEmbed(interaction.guild, session)], components: settingsComponents(session) });
   }
   if (interaction.isChannelSelectMenu() && interaction.customId === 'workcheck:log-channel') {
-    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理服务器”权限才能设置记录频道。', ephemeral: true });
+    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理员”权限才能设置记录频道。', ephemeral: true });
     const session = sessions.get(key(interaction));
     if (!session) return interaction.reply({ content: '设置面板已过期，请重新使用 `/workcheck`。', ephemeral: true });
     session.logChannelId = interaction.values[0] || null;
     return interaction.update({ embeds: [settingsEmbed(interaction.guild, session)], components: settingsComponents(session) });
   }
   if (interaction.isButton() && interaction.customId === 'workcheck:rules') {
-    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理服务器”权限才能设置打卡规则。', ephemeral: true });
+    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理员”权限才能设置打卡规则。', ephemeral: true });
     const session = sessions.get(key(interaction));
     if (!session) return interaction.reply({ content: '设置面板已过期，请重新使用 `/workcheck`。', ephemeral: true });
     return interaction.showModal(rulesModal(session, interaction.guildId));
   }
   if (interaction.isModalSubmit() && interaction.customId === 'workcheck:rules-modal') {
-    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理服务器”权限才能设置打卡规则。', ephemeral: true });
+    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理员”权限才能设置打卡规则。', ephemeral: true });
     const session = sessions.get(key(interaction));
     if (!session) return interaction.reply({ content: '设置面板已过期，请重新使用 `/workcheck`。', ephemeral: true });
     const target = Number(interaction.fields.getTextInputValue('target'));
@@ -179,14 +186,14 @@ async function handleWorkcheck(interaction) {
     return interaction.update({ embeds: [settingsEmbed(interaction.guild, session)], components: settingsComponents(session) });
   }
   if (interaction.isButton() && interaction.customId === 'workcheck:clear-admins') {
-    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理服务器”权限才能清空打卡管理员。', ephemeral: true });
+    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理员”权限才能清空打卡管理员。', ephemeral: true });
     const session = sessions.get(key(interaction));
     if (!session) return interaction.reply({ content: '设置面板已过期，请重新使用 `/workcheck`。', ephemeral: true });
     session.admins = [];
     return interaction.update({ embeds: [settingsEmbed(interaction.guild, session)], components: settingsComponents(session) });
   }
   if (interaction.isButton() && interaction.customId === 'workcheck:confirm') {
-    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理服务器”权限才能发布打卡面板。', ephemeral: true });
+    if (!canManageWorkcheck(interaction)) return interaction.reply({ content: '需要“管理员”权限才能发布打卡面板。', ephemeral: true });
     const session = sessions.get(key(interaction));
     if (!session || !session.admins.length || !session.logChannelId) return interaction.reply({ content: '请至少设置一名管理员和一个工作记录频道。', ephemeral: true });
     configs.set(interaction.guildId, session); saveData(); sessions.delete(key(interaction));
