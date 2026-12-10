@@ -195,7 +195,7 @@ function adminComponents(shop, selectedId = null) {
     new ButtonBuilder().setCustomId('shop:admin:coupon').setLabel('优惠券').setEmoji('🎟️').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('shop:admin:currency').setLabel('支付币种').setEmoji('💱').setStyle(ButtonStyle.Secondary),
   )];
-  rows.push(new ActionRowBuilder().addComponents(
+  if (!selectedId) rows.push(new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('shop:admin:ticket-options').setLabel('工单选项').setEmoji('🎫').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('shop:admin:ticket-publish').setLabel('发布工单面板').setEmoji('📨').setStyle(ButtonStyle.Primary),
   ));
