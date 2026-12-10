@@ -155,6 +155,8 @@ async function sanitizeShopSettings(guild, shop) {
   return shop;
 }
 function isManager(interaction) {
+  if (!interaction?.inGuild?.()) return false;
+  if (interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) return true;
   return canManageGuild(interaction);
 }
 function isTicketStaff(interaction) {
@@ -175,12 +177,15 @@ function adminEmbed(shop, selectedId = null) {
     ? shop.products.map((product) => `${product.id}. **${product.name}**｜${formatMoney(product.price)} ${currencyUnit(shop)}｜${productStatus(product)}${product.infoStorage ? `｜已储存资料 ${product.infoItems.length} 条` : ''}${selectedId === product.id ? ' ← 当前选择' : ''}`)
     : ['目前还没有商品，请先点击“上架商品”。'];
   const description = `这是私密管理员面板。你可以上架、下架、编辑价格和库存，库存填写 \`-1\` 代表无限数量。\n\n${lines.join('\n')}`;
+  const couponSummary = shop.coupons.length
+    ? shop.coupons.map((coupon) => `${coupon.code}（${coupon.type === 'percent' ? `${coupon.value}%` : `${formatMoney(coupon.value)} ${currencyUnit(shop)}`}，${coupon.maxUses ? `剩余/总次数 ${Math.max(0, coupon.maxUses - (coupon.usedBy || []).length)}/${coupon.maxUses}` : '不限次数'}，${coupon.expiresAt ? `到期 <t:${Math.floor(coupon.expiresAt / 1000)}:R>` : '永久'}）`).join('\n')
+    : '尚未设置优惠券';
   return new EmbedBuilder().setColor(0x9b59b6).setTitle('🛒 商城管理面板').setDescription(description.length > 4096 ? `${description.slice(0, 4093)}...` : description).addFields(
     { name: '工单分类', value: shop.ticketCategoryId ? `<#${shop.ticketCategoryId}>` : '未设置（自动放在最上方）', inline: true },
     { name: '记录频道', value: shop.recordChannelId ? `<#${shop.recordChannelId}>` : '未设置（生成记录时需要设置）', inline: true },
     { name: '独立工单选项', value: `${shop.ticketOptions?.length || 0} 个`, inline: true },
     { name: '评价频道', value: shop.reviewChannelId ? `<#${shop.reviewChannelId}>` : '未设置（默认发在工单频道）', inline: true },
-    { name: '优惠券', value: shop.coupons.length ? shop.coupons.map((coupon) => `${coupon.code}（${coupon.type === 'percent' ? `${coupon.value}%` : `${formatMoney(coupon.value)} ${currencyUnit(shop)}`}，${coupon.maxUses ? `剩余/总次数 ${Math.max(0, coupon.maxUses - (coupon.usedBy || []).length)}/${coupon.maxUses}` : '不限次数'}，${coupon.expiresAt ? `到期 <t:${Math.floor(coupon.expiresAt / 1000)}:R>` : '永久'}）`).join('\n').slice(0, 1024) : '尚未设置优惠券', inline: false },
+    { name: '优惠券', value: couponSummary.length > 1024 ? `${couponSummary.slice(0, 1021)}...` : couponSummary, inline: false },
   ).setFooter({ text: `商城支付币种：${currencyUnit(shop)}｜点击“发布公开商城”后，成员可在当前频道逛商城` });
 }
 function adminComponents(shop, selectedId = null) {
