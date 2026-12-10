@@ -33,8 +33,7 @@ const REVIEW_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 const shopCommand = new SlashCommandBuilder()
   .setName('shop')
-  .setDescription('管理员设置并发布商城面板')
-  .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString());
+  .setDescription('管理员设置并发布商城面板');
 const ticketCommand = new SlashCommandBuilder().setName('ticket').setDescription('设置并发布独立工单面板，或管理当前工单');
 
 function defaultShop() {
