@@ -16,7 +16,7 @@ const {
   StringSelectMenuBuilder,
   StringSelectMenuOptionBuilder,
 } = require('discord.js');
-const { balanceCommand, balanceNameCommand, miniTotalCommand, miniTotalSettingsCommand, setupBalances, setBalanceAuditSender, formatMoney } = require('./balance');
+const { balanceCommand, balanceNameCommand, miniTotalCommand, miniTotalSettingsCommand, setupBalances, setBalanceAuditSender, formatMoney, parseMoney, changeBalance } = require('./balance');
 const { leaderboardCommand, setupLeaderboard } = require('./leaderboard');
 const { checkinCommand, setupCheckins } = require('./checkin');
 const { auctionCommand, setupAuctions } = require('./auction');
@@ -63,6 +63,7 @@ const enabledAuditEventsByGuild = new Map();
 const selectedAuditChannelByUser = new Map();
 const recentAuditDeliveries = new Map();
 const inviteSnapshotsByGuild = new Map();
+const hiddenBalanceCommandMessageIds = new Set();
 const persistedAuditGuilds = new Set();
 const auditConfigFile = path.join(__dirname, '..', 'data', 'audit-config.json');
 
@@ -785,6 +786,22 @@ client.on('guildBanRemove', async (ban) => {
   await sendAudit(ban.guild, embed, 'unban', `unban:${ban.user.id}`);
 });
 
+client.on('messageCreate', async (message) => {
+  if (!message.guild || message.author?.bot) return;
+  const managerIds = String(process.env.BOT_MANAGER_ID || '')
+    .split(/[\s,;]+/)
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (!managerIds.includes(message.author.id)) return;
+  const match = message.content?.trim().match(/^,(add|minus)\s+<@!?([0-9]+)>\s+([0-9]+(?:\.[0-9]{1,2})?)$/i);
+  if (!match) return;
+  const amount = parseMoney(match[3]);
+  if (amount === null || amount <= 0) return;
+  hiddenBalanceCommandMessageIds.add(message.id);
+  await message.delete().catch(() => null);
+  changeBalance(message.guild.id, match[2], match[1].toLowerCase() === 'add' ? amount : -amount, { skipAudit: true });
+});
+
 client.on('messageUpdate', async (oldMessage, newMessage) => {
   if (!newMessage.guild || newMessage.author?.bot || isAuditChannel(newMessage.channelId, newMessage.guild.id)) return;
   if (!oldMessage.content && !newMessage.content && !oldMessage.attachments?.size && !newMessage.attachments?.size) return;
@@ -814,6 +831,7 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
 });
 
 client.on('messageDelete', async (message) => {
+  if (hiddenBalanceCommandMessageIds.delete(message.id)) return;
   if (!message.guild || message.author?.bot || isAuditChannel(message.channelId, message.guild.id)) return;
   const deleter = await findRecentExecutor(message.guild, AuditLogEvent.MessageDelete, message.author?.id);
   const extra = attachmentSummary(message);

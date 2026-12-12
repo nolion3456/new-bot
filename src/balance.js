@@ -165,7 +165,7 @@ function changeMajorBalance(guildId, userId, amount, metadata = {}) {
   data.majorBalances[userId] = after;
   saveData();
   const result = { before, after, data };
-  if (balanceAuditSender) Promise.resolve(balanceAuditSender({ guildId, userId, amount: Number(amount), before, after, currency: '余额', reason: metadata.reason || '余额调整', actorId: metadata.actorId || null, actorLabel: metadata.actorLabel || '系统' })).catch((error) => console.error('Balance audit failed:', error.message));
+  if (balanceAuditSender && !metadata.skipAudit) Promise.resolve(balanceAuditSender({ guildId, userId, amount: Number(amount), before, after, currency: '余额', reason: metadata.reason || '余额调整', actorId: metadata.actorId || null, actorLabel: metadata.actorLabel || '系统' })).catch((error) => console.error('Balance audit failed:', error.message));
   return result;
 }
 
@@ -176,7 +176,7 @@ function changeBalance(guildId, userId, amount, metadata = {}) {
   data.balances[userId] = after;
   saveData();
   const result = { before, after, data };
-  if (balanceAuditSender) Promise.resolve(balanceAuditSender({ guildId, userId, amount: Number(amount), before, after, currency: data.name, reason: metadata.reason || '余额调整', actorId: metadata.actorId || null, actorLabel: metadata.actorLabel || '系统' })).catch((error) => console.error('Balance audit failed:', error.message));
+  if (balanceAuditSender && !metadata.skipAudit) Promise.resolve(balanceAuditSender({ guildId, userId, amount: Number(amount), before, after, currency: data.name, reason: metadata.reason || '余额调整', actorId: metadata.actorId || null, actorLabel: metadata.actorLabel || '系统' })).catch((error) => console.error('Balance audit failed:', error.message));
   return result;
 }
 
