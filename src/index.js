@@ -28,6 +28,7 @@ const { canManageGuild } = require('./permissions');
 const { redPacketCommand, setupRedPackets, setRedPacketAuditSender } = require('./redpacket');
 const { blacklistCommand, setupBlacklist, setBlacklistAuditSender, isBlacklisted, getBlacklistEntry } = require('./blacklist');
 const { workcheckCommand, setupWorkcheck } = require('./workcheck');
+const { bankCommand, setupBank } = require('./bank');
 const token = process.env.DISCORD_TOKEN;
 const priorityGuildIds = [...new Set(String(process.env.DISCORD_GUILD_IDS || process.env.DISCORD_GUILD_ID || '')
   .split(/[\s,;]+/)
@@ -125,6 +126,7 @@ const commands = [
   redPacketCommand,
   blacklistCommand,
   workcheckCommand,
+  bankCommand,
 ].map((command) => command.toJSON());
 
 const client = new Client({
@@ -519,7 +521,7 @@ client.on('interactionCreate', async (interaction) => {
     const entry = getBlacklistEntry(interaction.user.id);
     return interaction.reply({ content: `你已被限制使用本机器人。\n原因：${entry?.reason || '未提供原因'}`, ephemeral: true }).catch(() => null);
   }
-  if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isChannelSelectMenu?.() || interaction.isRoleSelectMenu?.()) && (interaction.customId.startsWith('balance:') || interaction.customId.startsWith('checkin:') || interaction.customId.startsWith('auction:') || interaction.customId.startsWith('gamble:') || interaction.customId.startsWith('exchange:') || interaction.customId.startsWith('shop:') || interaction.customId.startsWith('redpacket:') || interaction.customId.startsWith('workcheck:'))) return;
+  if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isChannelSelectMenu?.() || interaction.isRoleSelectMenu?.()) && (interaction.customId.startsWith('balance:') || interaction.customId.startsWith('checkin:') || interaction.customId.startsWith('auction:') || interaction.customId.startsWith('gamble:') || interaction.customId.startsWith('exchange:') || interaction.customId.startsWith('shop:') || interaction.customId.startsWith('redpacket:') || interaction.customId.startsWith('workcheck:') || interaction.customId.startsWith('bank:'))) return;
   if (!interaction.isChatInputCommand() && !interaction.isButton() && !interaction.isChannelSelectMenu() && !interaction.isStringSelectMenu()) return;
 
   try {
@@ -855,6 +857,7 @@ client.on('messageDelete', async (message) => {
 process.on('unhandledRejection', (error) => console.error('Unhandled rejection:', error));
 setBlacklistAuditSender(sendAudit);
 setupBlacklist(client);
+setupBank(client);
 setupBalances(client);
 setupLeaderboard(client);
 setupCheckins(client);
