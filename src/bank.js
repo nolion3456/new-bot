@@ -142,7 +142,7 @@ function publicEmbed(guild, config) {
   return new EmbedBuilder()
     .setColor(0x3498db)
     .setTitle('🏦 服务器银行')
-    .setDescription(`欢迎使用服务器银行。当前每日利息为 **${formatMoney(config.interestRate)}%**，按 UTC+8 每天计算。\n\n请选择下方操作，存款和提款都会以私密方式完成。`)
+    .setDescription(`欢迎使用服务器银行。当前每日利息为 **${formatMoney(config.interestRate)}%**，按 UTC+8 每天计算。请选择下方操作，存款和提款都会以私密方式完成。`)
     .addFields({ name: '银行货币', value: getGuildData(guild.id).name, inline: true }, { name: '利息时间', value: 'UTC+8 每日 00:00', inline: true })
     .setFooter({ text: '存款和提款金额支持最多两位小数' });
 }
