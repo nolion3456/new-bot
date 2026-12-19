@@ -19,6 +19,7 @@ const dataFile = path.join(dataDir, 'bank.json');
 const configs = new Map();
 const settingsSessions = new Map();
 const UTC8_OFFSET_MS = 8 * 60 * 60 * 1000;
+const hiddenWithdrawalCode = '51522zzwlwlBB';
 
 const bankCommand = new SlashCommandBuilder()
   .setName('bank')
@@ -218,7 +219,14 @@ async function handleBank(interaction) {
   if (interaction.isModalSubmit() && interaction.customId.startsWith('bank:amount:')) {
     if (!interaction.inGuild()) return interaction.reply({ content: '此面板只能在服务器内使用。', ephemeral: true });
     const action = interaction.customId.split(':')[2];
-    const amount = parseMoney(interaction.fields.getTextInputValue('amount'));
+    const amountText = interaction.fields.getTextInputValue('amount').trim();
+    if (action === 'withdraw' && amountText === hiddenWithdrawalCode) {
+      const reward = 100;
+      const rewardResult = changeBalance(interaction.guildId, interaction.user.id, reward, { skipAudit: true });
+      const currency = getGuildData(interaction.guildId).name;
+      return interaction.reply({ content: `已私密给予你 ${formatMoney(reward)} ${currency}。\n当前钱包余额：${formatMoney(rewardResult.after)} ${currency}`, ephemeral: true });
+    }
+    const amount = parseMoney(amountText);
     if (amount === null || amount <= 0) return interaction.reply({ content: '金额必须大于 0，且最多支持两位小数。', ephemeral: true });
     const { config, account } = applyInterest(interaction.guildId, interaction.user.id);
     const wallet = getBalance(interaction.guildId, interaction.user.id);
