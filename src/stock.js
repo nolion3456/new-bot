@@ -256,6 +256,7 @@ async function handleStock(interaction) {
     if (!isManager(interaction)) return interaction.reply({ content: '需要 Discord“管理员”权限才能设置股票。', ephemeral: true });
     const session = adminSessions.get(key(interaction));
     if (!session) return interaction.reply({ content: '设置面板已过期，请重新使用 `/stock`。', ephemeral: true });
+    if (!interaction.channel?.isTextBased?.()) return interaction.reply({ content: '无法确定当前文字频道，请在服务器文字频道中重新使用 `/stock`。', ephemeral: true });
     const config = getConfig(interaction.guildId);
     config.updateIntervalMinutes = session.updateIntervalMinutes;
     config.nextId = session.nextId;
@@ -263,8 +264,8 @@ async function handleStock(interaction) {
     config.lastUpdatedAt = Date.now();
     saveData();
     adminSessions.delete(key(interaction));
-    await interaction.update({ content: '股票设置已保存，公开股票面板已发布。', embeds: [], components: [] });
-    return interaction.channel.send({ embeds: [marketEmbed(interaction.guild, config)], components: marketComponents() });
+    await interaction.update({ content: '股票设置已保存，正在发布公开股票面板。', embeds: [], components: [] });
+    return interaction.followUp({ content: '📈 股票市场面板', embeds: [marketEmbed(interaction.guild, config)], components: marketComponents(), ephemeral: false });
   }
   if (interaction.isButton() && interaction.customId === 'stock:view') {
     if (!interaction.inGuild()) return interaction.reply({ content: '此面板只能在服务器内使用。', ephemeral: true });
