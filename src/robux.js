@@ -101,6 +101,18 @@ function purchasedAmount(config, userId, productId) {
   return config.purchased[userId]?.[productId] || 0;
 }
 
+function membershipStatus(member) {
+  const joinedAt = Number(member?.joinedTimestamp);
+  if (!Number.isFinite(joinedAt) || joinedAt <= 0) return { eligible: false, text: '无法确认入服时间，请联系管理员。' };
+  const elapsedDays = Math.floor(Math.max(0, Date.now() - joinedAt) / 86400000);
+  const remainingDays = Math.max(0, 14 - elapsedDays);
+  if (remainingDays === 0) return { eligible: true, text: `已加入服务器 ${elapsedDays} 天，满足 14 天购买条件。` };
+  return {
+    eligible: false,
+    text: `加入日期：<t:${Math.floor(joinedAt / 1000)}:D>\n${elapsedDays === 0 ? '今天加入服务器' : `已加入服务器 ${elapsedDays} 天`}，还差 **${remainingDays} 天** 才能购买。`,
+  };
+}
+
 function adminEmbed(config, notice = null) {
   const products = config.products.length
     ? config.products.map((item) => `${item.id}. **${item.robux} Robux**｜价格 ${formatMoney(item.price)} 余额｜库存 ${item.stock === -1 ? '无限' : item.stock}｜每人上限 ${item.limit} Robux`).join('\n')
@@ -160,15 +172,16 @@ function publicComponents() {
   return [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('robux:view').setLabel('查看商品并购买').setEmoji('🛒').setStyle(ButtonStyle.Primary))];
 }
 
-function viewerEmbed(config, userId) {
+function viewerEmbed(config, userId, member) {
   const lines = config.products.length
     ? config.products.map((item) => `${item.id}. **${item.robux} Robux**｜${formatMoney(item.price)} 余额｜库存 ${item.stock === -1 ? '无限' : item.stock}｜你已购买 ${purchasedAmount(config, userId, item.id)}/${item.limit} Robux`).join('\n')
     : '目前没有可购买商品。';
-  return new EmbedBuilder().setColor(0x2ecc71).setTitle('🛒 Robux 商品与购买额度').setDescription(lines.slice(0, 4096)).setFooter({ text: '购买完成后会自动发货；购买额度按每种商品分别计算' });
+  const membership = membershipStatus(member);
+  return new EmbedBuilder().setColor(membership.eligible ? 0x2ecc71 : 0xf1c40f).setTitle('🛒 Robux 商品与购买额度').setDescription(`${membership.eligible ? '✅' : '⏳'} 入服资格\n${membership.text}\n\n${lines}`.slice(0, 4096)).setFooter({ text: '购买完成后会自动发货；购买额度按每种商品分别计算' });
 }
 
-function viewerComponents(config) {
-  if (!config.products.length) return [];
+function viewerComponents(config, member) {
+  if (!config.products.length || !membershipStatus(member).eligible) return [];
   return [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('robux:buy').setLabel('购买 Robux').setEmoji('💳').setStyle(ButtonStyle.Success))];
 }
 
@@ -314,7 +327,8 @@ async function handleRobux(interaction) {
   if (interaction.isButton() && interaction.customId === 'robux:view') {
     if (!interaction.inGuild()) return interaction.reply({ content: '此面板只能在服务器内使用。', ephemeral: true });
     const config = getConfig(interaction.guildId);
-    return interaction.reply({ embeds: [viewerEmbed(config, interaction.user.id)], components: viewerComponents(config), ephemeral: true });
+    const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => interaction.member);
+    return interaction.reply({ embeds: [viewerEmbed(config, interaction.user.id, member)], components: viewerComponents(config, member), ephemeral: true });
   }
   if (interaction.isButton() && interaction.customId === 'robux:buy') {
     if (!interaction.inGuild()) return interaction.reply({ content: '此面板只能在服务器内使用。', ephemeral: true });
@@ -333,6 +347,9 @@ async function handleRobux(interaction) {
     const config = getConfig(interaction.guildId);
     const item = product(config, interaction.customId.split(':')[3]);
     if (!item) return interaction.reply({ content: '商品不存在。', ephemeral: true });
+    const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => interaction.member);
+    const membership = membershipStatus(member);
+    if (!membership.eligible) return interaction.reply({ content: `暂时无法购买。\n${membership.text}`, ephemeral: true });
     const linkedAccount = config.robloxUsers[interaction.user.id];
     if (!linkedAccount?.id) return interaction.reply({ content: '请先使用 `/roblox link` 绑定 Roblox 用户名，绑定后才能购买。', ephemeral: true });
     const quantity = Number(interaction.fields.getTextInputValue('quantity'));
