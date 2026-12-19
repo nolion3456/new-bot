@@ -263,9 +263,19 @@ async function handleStock(interaction) {
     config.stocks = session.stocks;
     config.lastUpdatedAt = Date.now();
     saveData();
-    adminSessions.delete(key(interaction));
-    await interaction.update({ content: '股票设置已保存，正在发布公开股票面板。', embeds: [], components: [] });
-    return interaction.followUp({ content: '📈 股票市场面板', embeds: [marketEmbed(interaction.guild, config)], components: marketComponents(), ephemeral: false });
+    await interaction.deferUpdate();
+    const channel = await interaction.guild.channels.fetch(interaction.channelId).catch(() => null);
+    if (!channel?.isTextBased?.()) {
+      return interaction.editReply({ content: '股票设置已保存，但找不到可发送公开面板的文字频道，请检查机器人频道权限。', embeds: [], components: [] });
+    }
+    try {
+      await channel.send({ content: '📈 股票市场面板', embeds: [marketEmbed(interaction.guild, config)], components: marketComponents() });
+      adminSessions.delete(key(interaction));
+      return interaction.editReply({ content: '股票设置已保存，公开股票面板已发布。', embeds: [], components: [] });
+    } catch (error) {
+      console.error(`Failed to publish stock panel in ${interaction.guildId}/${interaction.channelId}:`, error.message);
+      return interaction.editReply({ content: '股票设置已保存，但公开面板发送失败。请确认机器人拥有“查看频道、发送消息、嵌入链接”权限。', embeds: [], components: [] });
+    }
   }
   if (interaction.isButton() && interaction.customId === 'stock:view') {
     if (!interaction.inGuild()) return interaction.reply({ content: '此面板只能在服务器内使用。', ephemeral: true });
