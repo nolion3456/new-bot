@@ -266,17 +266,20 @@ async function handleStock(interaction) {
     config.lastUpdatedAt = Date.now();
     saveData();
     await interaction.deferReply({ ephemeral: true });
-    const channel = await interaction.guild.channels.fetch(interaction.channelId).catch(() => null);
+    const channel = await interaction.guild.channels.fetch(interaction.channelId).catch(() => interaction.channel);
     if (!channel?.isTextBased?.()) {
-      return interaction.editReply({ content: '股票设置已保存，但找不到可发送公开面板的文字频道，请检查机器人频道权限。', embeds: [], components: [] });
+      await interaction.editReply({ content: '股票设置已保存，但当前不是可发送消息的文字频道。', embeds: [], components: [] }).catch((error) => console.error('Failed to update stock publish receipt:', error.message));
+      return;
     }
     try {
       await channel.send({ content: '📈 股票市场面板', embeds: [marketEmbed(interaction.guild, config)], components: marketComponents() });
       adminSessions.delete(key(interaction));
-      return interaction.editReply({ content: '股票设置已保存，公开股票面板已发布。', embeds: [], components: [] });
+      await interaction.editReply({ content: '股票设置已保存，公开股票面板已发布。', embeds: [], components: [] }).catch((error) => console.error('Stock panel published but private receipt update failed:', error.message));
+      return;
     } catch (error) {
       console.error(`Failed to publish stock panel in ${interaction.guildId}/${interaction.channelId}:`, error.message);
-      return interaction.editReply({ content: '股票设置已保存，但公开面板发送失败。请确认机器人拥有“查看频道、发送消息、嵌入链接”权限。', embeds: [], components: [] });
+      await interaction.editReply({ content: '股票设置已保存，但公开面板发送失败。请确认机器人拥有“查看频道、发送消息、嵌入链接”权限。', embeds: [], components: [] }).catch((replyError) => console.error('Failed to update stock publish error receipt:', replyError.message));
+      return;
     }
   }
   if (interaction.isButton() && interaction.customId === 'stock:view') {
