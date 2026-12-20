@@ -210,15 +210,22 @@ async function handleStock(interaction) {
     await interaction.deferReply({ ephemeral: true });
     const config = getConfig(interaction.guildId);
     updateDueMarkets();
-    const channel = interaction.channel || await interaction.guild.channels.fetch(interaction.channelId).catch(() => null);
-    if (!channel?.isTextBased?.()) return interaction.editReply({ content: '当前频道无法发布公开股票面板。' });
+    const guild = interaction.guild || await interaction.client.guilds.fetch(interaction.guildId).catch(() => null);
+    const channel = interaction.channel || await guild?.channels?.fetch(interaction.channelId).catch(() => null);
+    if (!channel?.isTextBased?.()) {
+      await interaction.editReply({ content: '当前频道无法发布公开股票面板。' }).catch((error) => console.error('Stock /stock receipt failed:', error.message));
+      return;
+    }
+    let publishedMessage;
     try {
-      await channel.send({ content: '📈 股票市场面板', embeds: [marketEmbed(interaction.guild, config)], components: marketComponents() });
-      return interaction.editReply({ content: '公开股票面板已发布。' });
+      publishedMessage = await channel.send({ content: '📈 股票市场面板', embeds: [marketEmbed(guild, config)], components: marketComponents() });
     } catch (error) {
       console.error(`Failed to publish stock panel from /stock [${error.code || 'unknown'}]:`, error.message);
-      return interaction.editReply({ content: `公开股票面板发布失败（错误代码：${error.code || 'unknown'}）。` });
+      await interaction.editReply({ content: `公开股票面板发布失败。${error.code ? `错误代码：${error.code}。` : ''}${error.message ? `原因：${String(error.message).slice(0, 160)}` : ''}` }).catch((replyError) => console.error('Stock /stock error receipt failed:', replyError.message));
+      return;
     }
+    await interaction.editReply({ content: `公开股票面板已发布。${publishedMessage?.id ? `消息 ID：${publishedMessage.id}` : ''}` }).catch((error) => console.error('Stock /stock success receipt failed:', error.message));
+    return;
   }
   if (interaction.isChatInputCommand() && interaction.commandName === 'stock-settings') {
     if (!isManager(interaction)) return interaction.reply({ content: '需要 Discord“管理员”权限才能设置股票。', ephemeral: true });
