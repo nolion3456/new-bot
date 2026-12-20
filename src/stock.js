@@ -266,21 +266,36 @@ async function handleStock(interaction) {
     config.lastUpdatedAt = Date.now();
     saveData();
     await interaction.deferReply({ ephemeral: true });
-    const channel = await interaction.guild.channels.fetch(interaction.channelId).catch(() => interaction.channel);
-    if (!channel?.isTextBased?.()) {
-      await interaction.editReply({ content: '股票设置已保存，但当前不是可发送消息的文字频道。', embeds: [], components: [] }).catch((error) => console.error('Failed to update stock publish receipt:', error.message));
-      return;
+    const fetchedChannel = await interaction.guild.channels.fetch(interaction.channelId).catch(() => null);
+    const candidates = [...new Map([fetchedChannel, interaction.channel].filter((channel) => channel?.isTextBased?.()).map((channel) => [channel.id, channel])).values()];
+    const payload = { content: '📈 股票市场面板', embeds: [marketEmbed(interaction.guild, config)], components: marketComponents() };
+    const sendErrors = [];
+    let published = false;
+    for (const channel of candidates) {
+      try {
+        await channel.send(payload);
+        published = true;
+        break;
+      } catch (error) {
+        sendErrors.push(`${channel.id}:${error.code || 'unknown'}:${error.message}`);
+      }
     }
-    try {
-      await channel.send({ content: '📈 股票市场面板', embeds: [marketEmbed(interaction.guild, config)], components: marketComponents() });
+    if (!published) {
+      try {
+        await interaction.followUp({ ...payload, ephemeral: false });
+        published = true;
+      } catch (error) {
+        sendErrors.push(`followUp:${error.code || 'unknown'}:${error.message}`);
+      }
+    }
+    if (published) {
       adminSessions.delete(key(interaction));
       await interaction.editReply({ content: '股票设置已保存，公开股票面板已发布。', embeds: [], components: [] }).catch((error) => console.error('Stock panel published but private receipt update failed:', error.message));
       return;
-    } catch (error) {
-      console.error(`Failed to publish stock panel in ${interaction.guildId}/${interaction.channelId}:`, error.message);
-      await interaction.editReply({ content: '股票设置已保存，但公开面板发送失败。请确认机器人拥有“查看频道、发送消息、嵌入链接”权限。', embeds: [], components: [] }).catch((replyError) => console.error('Failed to update stock publish error receipt:', replyError.message));
-      return;
     }
+    console.error(`Failed to publish stock panel in ${interaction.guildId}/${interaction.channelId}:`, sendErrors.join(' | ') || 'no text channel candidate');
+    await interaction.editReply({ content: `股票设置已保存，但公开面板发送失败（Discord 错误代码：${sendErrors.map((item) => item.split(':')[1]).filter(Boolean).join(', ') || '未知'}）。请检查机器人所在频道和线程的发送权限。`, embeds: [], components: [] }).catch((replyError) => console.error('Failed to update stock publish error receipt:', replyError.message));
+    return;
   }
   if (interaction.isButton() && interaction.customId === 'stock:view') {
     if (!interaction.inGuild()) return interaction.reply({ content: '此面板只能在服务器内使用。', ephemeral: true });
