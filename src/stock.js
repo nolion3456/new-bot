@@ -32,12 +32,14 @@ function defaultConfig() {
 }
 
 function normalizeStock(stock, fallbackId) {
+  const price = roundMoney(Math.max(0.01, Number(stock.price) || 0.01));
   return {
     id: String(stock.id || fallbackId),
     name: String(stock.name || '未命名股票').slice(0, 80),
-    price: roundMoney(Math.max(0.01, Number(stock.price) || 0.01)),
-    minChange: Number.isFinite(Number(stock.minChange)) ? Number(stock.minChange) : -5,
-    maxChange: Number.isFinite(Number(stock.maxChange)) ? Number(stock.maxChange) : 5,
+    price,
+    basePrice: roundMoney(Math.max(0.01, Number(stock.basePrice) || price)),
+    minChange: Number.isFinite(Number(stock.minChange)) ? Math.max(-50, Math.min(50, Number(stock.minChange))) : -5,
+    maxChange: Number.isFinite(Number(stock.maxChange)) ? Math.max(-50, Math.min(50, Number(stock.maxChange))) : 5,
   };
 }
 
@@ -178,7 +180,8 @@ function applyPriceChanges(config) {
     const min = Math.min(stock.minChange, stock.maxChange);
     const max = Math.max(stock.minChange, stock.maxChange);
     const change = min + Math.random() * (max - min);
-    stock.price = roundMoney(Math.max(0.01, stock.price * (1 + change / 100)));
+    // 以初始价格为基准计算，避免每次变动都在当前价格上复利造成无限膨胀。
+    stock.price = roundMoney(Math.max(0.01, stock.basePrice * (1 + change / 100)));
   }
   config.lastUpdatedAt = Date.now();
 }
@@ -223,8 +226,8 @@ async function handleStock(interaction) {
     const price = parseMoney(interaction.fields.getTextInputValue('price'));
     const minChange = Number(interaction.fields.getTextInputValue('min'));
     const maxChange = Number(interaction.fields.getTextInputValue('max'));
-    if (!name || price === null || price <= 0 || !Number.isFinite(minChange) || !Number.isFinite(maxChange) || minChange < -100 || maxChange > 100) return interaction.reply({ content: '股票名称不能为空，初始价格必须大于 0，涨跌幅必须在 -100 至 100 之间。', ephemeral: true });
-    const stock = { id: String(session.nextId++), name, price: roundMoney(price), minChange, maxChange };
+    if (!name || price === null || price <= 0 || !Number.isFinite(minChange) || !Number.isFinite(maxChange) || minChange < -50 || maxChange > 50) return interaction.reply({ content: '股票名称不能为空，初始价格必须大于 0，涨跌幅必须在 -50 至 50 之间。这样可以避免价格严重膨胀。', ephemeral: true });
+    const stock = { id: String(session.nextId++), name, price: roundMoney(price), basePrice: roundMoney(price), minChange, maxChange };
     session.stocks.push(stock);
     return interaction.update({ embeds: [adminEmbed(session, '股票已加入设置面板，请确认发布后保存。')], components: adminComponents(session) });
   }
@@ -256,14 +259,13 @@ async function handleStock(interaction) {
     if (!isManager(interaction)) return interaction.reply({ content: '需要 Discord“管理员”权限才能设置股票。', ephemeral: true });
     const session = adminSessions.get(key(interaction));
     if (!session) return interaction.reply({ content: '设置面板已过期，请重新使用 `/stock`。', ephemeral: true });
-    if (!interaction.channel?.isTextBased?.()) return interaction.reply({ content: '无法确定当前文字频道，请在服务器文字频道中重新使用 `/stock`。', ephemeral: true });
     const config = getConfig(interaction.guildId);
     config.updateIntervalMinutes = session.updateIntervalMinutes;
     config.nextId = session.nextId;
     config.stocks = session.stocks;
     config.lastUpdatedAt = Date.now();
     saveData();
-    await interaction.deferUpdate();
+    await interaction.deferReply({ ephemeral: true });
     const channel = await interaction.guild.channels.fetch(interaction.channelId).catch(() => null);
     if (!channel?.isTextBased?.()) {
       return interaction.editReply({ content: '股票设置已保存，但找不到可发送公开面板的文字频道，请检查机器人频道权限。', embeds: [], components: [] });
