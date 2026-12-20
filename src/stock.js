@@ -210,8 +210,14 @@ async function handleStock(interaction) {
     await interaction.deferReply({ ephemeral: true });
     const config = getConfig(interaction.guildId);
     updateDueMarkets();
-    const guild = interaction.guild || await interaction.client.guilds.fetch(interaction.guildId).catch(() => null);
-    const channel = interaction.channel || await guild?.channels?.fetch(interaction.channelId).catch(() => null);
+    let guild = interaction.guild || null;
+    if (!guild && interaction.client?.guilds?.fetch) {
+      guild = await interaction.client.guilds.fetch(interaction.guildId).catch(() => null);
+    }
+    let channel = interaction.channel || null;
+    if (!channel && guild?.channels?.fetch) {
+      channel = await guild.channels.fetch(interaction.channelId).catch(() => null);
+    }
     if (!channel?.isTextBased?.()) {
       await interaction.editReply({ content: '当前频道无法发布公开股票面板。' }).catch((error) => console.error('Stock /stock receipt failed:', error.message));
       return;
