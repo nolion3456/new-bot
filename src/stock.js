@@ -25,7 +25,11 @@ let updateTimer = null;
 
 const stockCommand = new SlashCommandBuilder()
   .setName('stock')
-  .setDescription('设置并发布股票市场面板');
+  .setDescription('直接发布公开股票市场面板');
+
+const stockSettingsCommand = new SlashCommandBuilder()
+  .setName('stock-settings')
+  .setDescription('管理员设置股票市场');
 
 function defaultConfig() {
   return { updateIntervalMinutes: 60, nextId: 1, stocks: [], holdings: {} };
@@ -202,6 +206,21 @@ function updateDueMarkets() {
 
 async function handleStock(interaction) {
   if (interaction.isChatInputCommand() && interaction.commandName === 'stock') {
+    if (!interaction.inGuild()) return interaction.reply({ content: '此指令只能在服务器内使用。', ephemeral: true });
+    await interaction.deferReply({ ephemeral: true });
+    const config = getConfig(interaction.guildId);
+    updateDueMarkets();
+    const channel = interaction.channel || await interaction.guild.channels.fetch(interaction.channelId).catch(() => null);
+    if (!channel?.isTextBased?.()) return interaction.editReply({ content: '当前频道无法发布公开股票面板。' });
+    try {
+      await channel.send({ content: '📈 股票市场面板', embeds: [marketEmbed(interaction.guild, config)], components: marketComponents() });
+      return interaction.editReply({ content: '公开股票面板已发布。' });
+    } catch (error) {
+      console.error(`Failed to publish stock panel from /stock [${error.code || 'unknown'}]:`, error.message);
+      return interaction.editReply({ content: `公开股票面板发布失败（错误代码：${error.code || 'unknown'}）。` });
+    }
+  }
+  if (interaction.isChatInputCommand() && interaction.commandName === 'stock-settings') {
     if (!isManager(interaction)) return interaction.reply({ content: '需要 Discord“管理员”权限才能设置股票。', ephemeral: true });
     await interaction.deferReply({ ephemeral: true });
     const config = getConfig(interaction.guildId);
@@ -367,4 +386,4 @@ function setupStocks(client) {
   }));
 }
 
-module.exports = { stockCommand, setupStocks };
+module.exports = { stockCommand, stockSettingsCommand, setupStocks };

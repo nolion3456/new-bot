@@ -29,7 +29,7 @@ const { redPacketCommand, setupRedPackets, setRedPacketAuditSender } = require('
 const { blacklistCommand, setupBlacklist, setBlacklistAuditSender, isBlacklisted, getBlacklistEntry } = require('./blacklist');
 const { workcheckCommand, setupWorkcheck } = require('./workcheck');
 const { bankCommand, setupBank } = require('./bank');
-const { stockCommand, setupStocks } = require('./stock');
+const { stockCommand, stockSettingsCommand, setupStocks } = require('./stock');
 const { robloxCommand, robuxCommand, setupRobux } = require('./robux');
 const token = process.env.DISCORD_TOKEN;
 const priorityGuildIds = [...new Set(String(process.env.DISCORD_GUILD_IDS || process.env.DISCORD_GUILD_ID || '')
@@ -130,6 +130,7 @@ const commands = [
   workcheckCommand,
   bankCommand,
   stockCommand,
+  stockSettingsCommand,
   robloxCommand,
   robuxCommand,
 ].map((command) => command.toJSON());
@@ -635,6 +636,8 @@ client.on('interactionCreate', async (interaction) => {
           '`/exchange` 管理员设置并发布公开兑换面板',
           '`/shop` 管理员设置并发布公开商城面板',
           '`/redpacket create` 所有成员都可发送平均或拼手气福袋，可设置身份组条件和结束时间',
+          '`/stock` 直接发布公开股票市场面板',
+          '`/stock-settings` 管理员设置股票、价格变动和删除股票',
           '`/roblox link` 绑定 Roblox 用户名，之后可购买群组 Robux 自动发货商品',
           '审计面板可为每个后台频道独立选择日志类型，最多 3 个频道',
         ].join('\n'),
