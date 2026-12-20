@@ -79,7 +79,7 @@ function getConfig(guildId) {
 
 function isManager(interaction) {
   if (!interaction?.inGuild?.()) return false;
-  if (interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) return true;
+  if (interaction.memberPermissions?.has?.(PermissionFlagsBits.Administrator)) return true;
   return canManageGuild(interaction);
 }
 
@@ -203,9 +203,11 @@ function updateDueMarkets() {
 async function handleStock(interaction) {
   if (interaction.isChatInputCommand() && interaction.commandName === 'stock') {
     if (!isManager(interaction)) return interaction.reply({ content: '需要 Discord“管理员”权限才能设置股票。', ephemeral: true });
+    await interaction.deferReply({ ephemeral: true });
     const config = getConfig(interaction.guildId);
-    adminSessions.set(key(interaction), cloneConfig(config));
-    return interaction.reply({ embeds: [adminEmbed(adminSessions.get(key(interaction)))], components: adminComponents(adminSessions.get(key(interaction))), ephemeral: true });
+    const session = cloneConfig(config);
+    adminSessions.set(key(interaction), session);
+    return interaction.editReply({ embeds: [adminEmbed(session)], components: adminComponents(session) });
   }
   if (interaction.isButton() && interaction.customId === 'stock:admin:add') {
     if (!isManager(interaction)) return interaction.reply({ content: '需要 Discord“管理员”权限才能设置股票。', ephemeral: true });
