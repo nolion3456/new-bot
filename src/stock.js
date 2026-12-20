@@ -350,9 +350,12 @@ function setupStocks(client) {
   loadData();
   if (!updateTimer) updateTimer = setInterval(updateDueMarkets, 60 * 1000);
   client.on('interactionCreate', (interaction) => handleStock(interaction).catch((error) => {
-    console.error('Stock interaction failed:', error);
-    const response = { content: '股票操作失败，请稍后再试。', ephemeral: true };
-    if (interaction.replied || interaction.deferred) interaction.followUp(response).catch(() => null);
+    const code = error?.code || 'unknown';
+    const message = String(error?.message || error).replace(/\s+/g, ' ').slice(0, 240);
+    console.error(`Stock interaction failed [${code}]: ${message}`);
+    console.error(error?.stack || error);
+    const response = { content: `股票操作失败（错误代码：${code}）。\n${message}`, ephemeral: true };
+    if (interaction.deferred || interaction.replied) interaction.editReply(response).catch(() => null);
     else interaction.reply(response).catch(() => null);
   }));
 }
