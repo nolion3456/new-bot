@@ -266,9 +266,14 @@ async function handleStock(interaction) {
     config.lastUpdatedAt = Date.now();
     saveData();
     await interaction.deferReply({ ephemeral: true });
-    const fetchedChannel = await interaction.guild.channels.fetch(interaction.channelId).catch(() => null);
+    const guild = interaction.guild || await interaction.client.guilds.fetch(interaction.guildId).catch(() => null);
+    if (!guild) {
+      await interaction.editReply({ content: '股票设置已保存，但无法读取当前服务器资料，请重新打开 `/stock` 后再发布。', embeds: [], components: [] }).catch(() => null);
+      return;
+    }
+    const fetchedChannel = await guild.channels.fetch(interaction.channelId).catch(() => null);
     const candidates = [...new Map([fetchedChannel, interaction.channel].filter((channel) => channel?.isTextBased?.()).map((channel) => [channel.id, channel])).values()];
-    const payload = { content: '📈 股票市场面板', embeds: [marketEmbed(interaction.guild, config)], components: marketComponents() };
+    const payload = { content: '📈 股票市场面板', embeds: [marketEmbed(guild, config)], components: marketComponents() };
     const sendErrors = [];
     let published = false;
     for (const channel of candidates) {
