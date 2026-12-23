@@ -21,6 +21,7 @@ const dataFile = path.join(__dirname, '..', 'data', 'stock.json');
 const guildData = new Map();
 const settingsSessions = new Map();
 let timerStarted = false;
+let stockClient = null;
 
 const stockCommand = new SlashCommandBuilder()
   .setName('stock')
@@ -31,7 +32,7 @@ const stockSettingsCommand = new SlashCommandBuilder()
   .setDescription('管理员设置股票市场');
 
 function emptyData() {
-  return { interval: 60, nextId: 1, stocks: [], holdings: {}, lastUpdate: Date.now(), taxRate: 0, taxRecipients: [] };
+  return { interval: 60, nextId: 1, stocks: [], holdings: {}, lastUpdate: Date.now(), taxRate: 0, taxRecipients: [], publicPanel: null };
 }
 
 function normalizeStock(stock, fallbackId) {
@@ -60,6 +61,7 @@ function load() {
         lastUpdate: Number(value.lastUpdate ?? value.lastUpdatedAt) || Date.now(),
         taxRate: Math.max(0, Math.min(100, roundMoney(Number(value.taxRate) || 0))),
         taxRecipients: Array.isArray(value.taxRecipients) ? value.taxRecipients.slice(0, 5).map(String) : [],
+        publicPanel: value.publicPanel?.channelId && value.publicPanel?.messageId ? { channelId: String(value.publicPanel.channelId), messageId: String(value.publicPanel.messageId) } : null,
       });
     }
   } catch (error) {
@@ -120,6 +122,25 @@ function updatePrices() {
     changed = true;
   }
   if (changed) save();
+  return changed;
+}
+
+async function refreshPublicPanels(client) {
+  updatePrices();
+  let panelStateChanged = false;
+  for (const [guildId, state] of guildData.entries()) {
+    if (!state.publicPanel) continue;
+    const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId).catch(() => null);
+    const channel = guild ? await guild.channels.fetch(state.publicPanel.channelId).catch(() => null) : null;
+    const message = channel?.messages ? await channel.messages.fetch(state.publicPanel.messageId).catch(() => null) : null;
+    if (!message) {
+      state.publicPanel = null;
+      panelStateChanged = true;
+      continue;
+    }
+    await message.edit({ content: '📈 股票市场面板', embeds: [marketEmbed(state, guildId)], components: marketButtons() }).catch(() => null);
+  }
+  if (panelStateChanged) save();
 }
 
 function stockLines(state) {
@@ -220,6 +241,8 @@ async function handle(interaction) {
     const state = data(interaction.guildId);
     try {
       const message = await interaction.channel.send({ content: '📈 股票市场面板', embeds: [marketEmbed(state, interaction.guildId)], components: marketButtons() });
+      state.publicPanel = { channelId: interaction.channelId, messageId: message.id };
+      save();
       return interaction.reply({ content: `公开股票面板已发布。消息 ID：${message.id}`, ephemeral: true });
     } catch (error) {
       console.error('stock publish failed:', error?.stack || error);
@@ -364,10 +387,11 @@ async function handle(interaction) {
 }
 
 function setupStocks(client) {
+  stockClient = client;
   load();
   if (!timerStarted) {
     timerStarted = true;
-    setInterval(() => updatePrices(), 60000);
+    setInterval(() => refreshPublicPanels(stockClient).catch((error) => console.error('Stock public panel refresh failed:', error?.message || error)), 60000);
   }
   client.on('interactionCreate', (interaction) => handle(interaction).catch((error) => {
     console.error('Stock interaction failed:', error?.stack || error);
