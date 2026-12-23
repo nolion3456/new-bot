@@ -187,7 +187,11 @@ function marketEmbed(state, guildId, userId = null) {
   const fields = [{ name: '当前股票', value: lines.slice(0, 1024) }];
   if (userId) {
     const owned = state.holdings[userId] || {};
-    fields.push({ name: '你的持仓', value: (state.stocks.map((stock) => `${stock.name}：${owned[stock.id] || 0} 股`).join('\n') || '暂无股票').slice(0, 1024) });
+    const ownedLines = state.stocks
+      .filter((stock) => Number(owned[stock.id]) > 0)
+      .map((stock) => `${stock.name}：${owned[stock.id]} 股`)
+      .join('\n');
+    fields.push({ name: '你的持仓', value: (ownedLines || '暂无持仓').slice(0, 1024) });
   }
   return new EmbedBuilder().setColor(0x3498db).setTitle('📈 股票市场').setDescription(`价格每 ${state.interval} 分钟变动一次，购买和售卖会私密完成。\n当前股票交易税：${formatMoney(state.taxRate)}%`).addFields(fields).setTimestamp();
 }
