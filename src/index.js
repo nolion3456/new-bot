@@ -32,6 +32,7 @@ const { bankCommand, setupBank } = require('./bank');
 const { stockCommand, stockSettingsCommand, setupStocks } = require('./stock');
 const { robloxCommand, robuxCommand, setupRobux } = require('./robux');
 const { clearBalanceCommand, setupClearBalance } = require('./clearbalance');
+const { chatRewardCommand, setupChatRewards } = require('./chatreward');
 const token = process.env.DISCORD_TOKEN;
 const priorityGuildIds = [...new Set(String(process.env.DISCORD_GUILD_IDS || process.env.DISCORD_GUILD_ID || '')
   .split(/[\s,;]+/)
@@ -136,6 +137,7 @@ const commands = [
   robloxCommand,
   robuxCommand,
   clearBalanceCommand,
+  chatRewardCommand,
 ].map((command) => command.toJSON());
 
 const client = new Client({
@@ -873,6 +875,7 @@ setupBank(client);
 setupStocks(client);
 setupRobux(client);
 setupClearBalance(client);
+setupChatRewards(client);
 setupBalances(client);
 setupLeaderboard(client);
 setupCheckins(client);
