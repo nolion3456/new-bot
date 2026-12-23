@@ -7,6 +7,7 @@ const {
 } = require('discord.js');
 const { clearGuildBalances } = require('./balance');
 const { clearGuildBank } = require('./bank');
+const { clearGuildRedPackets } = require('./redpacket');
 
 const clearBalanceCommand = new SlashCommandBuilder()
   .setName('clearbalance')
@@ -49,10 +50,11 @@ async function handleClearBalance(interaction) {
   if (action === 'cancel') return interaction.update({ content: '已取消清零操作，服务器资产没有改变。', embeds: [], components: [] });
   if (action !== 'confirm') return false;
 
+  const redPackets = await clearGuildRedPackets(interaction.client, interaction.guildId);
   const balances = clearGuildBalances(interaction.guildId);
   const bank = clearGuildBank(interaction.guildId);
   return interaction.update({
-    content: `已完成服务器资产清零。\n迷你币账户：${balances.miniCount} 个\n余额账户：${balances.majorCount} 个\n银行账户：${bank.accountCount} 个`,
+    content: `已完成服务器资产清零。\n迷你币账户：${balances.miniCount} 个\n余额账户：${balances.majorCount} 个\n银行账户：${bank.accountCount} 个\n已删除未完成福袋：${redPackets.packetCount} 个`,
     embeds: [],
     components: [],
   });

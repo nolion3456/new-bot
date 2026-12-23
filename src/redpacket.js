@@ -32,7 +32,7 @@ const redPacketCommand = new SlashCommandBuilder()
       { name: '拼手气', value: 'lucky' },
     ))
     .addRoleOption((option) => option.setName('role').setDescription('领取条件身份组（可选）').setRequired(false))
-    .addStringOption((option) => option.setName('duration').setDescription('结束时间，例如 10m、2h、1d；留空则直到抢完').setRequired(false)));
+    .addStringOption((option) => option.setName('duration').setDescription('结束时间，例如 10m、2h、1d；留空则 10 分钟后自动退回未领取金额').setRequired(false)));
 
 redPacketCommand.addSubcommand((subcommand) => subcommand
   .setName('auto-add')
@@ -134,6 +134,8 @@ function parseDuration(value) {
   const milliseconds = amount * multiplier;
   return Number.isSafeInteger(milliseconds) && milliseconds >= 60_000 && milliseconds <= 365 * 86_400_000 ? milliseconds : undefined;
 }
+
+const DEFAULT_PACKET_DURATION_MS = 10 * 60 * 1000;
 
 function parseCents(value) {
   const parsed = parseMoney(value);
@@ -282,7 +284,7 @@ async function createPacket(interaction) {
     maxClaims,
     mode,
     requiredRoleId: role?.id || null,
-    endsAt: durationMs ? Date.now() + durationMs : null,
+    endsAt: Date.now() + (durationMs || DEFAULT_PACKET_DURATION_MS),
     createdAt: Date.now(),
     status: 'active',
     claims: [],
@@ -381,6 +383,24 @@ async function handleRedPacket(interaction) {
   return false;
 }
 
+async function clearGuildRedPackets(client, guildId) {
+  const activePackets = [...packets.values()].filter((packet) => packet.guildId === guildId && packet.status === 'active');
+  for (const packet of activePackets) {
+    clearTimer(packet.id);
+    packet.status = 'cleared';
+    packet.remainingCents = 0;
+    const guild = client.guilds.cache.get(packet.guildId) || await client.guilds.fetch(packet.guildId).catch(() => null);
+    const channel = guild ? await guild.channels.fetch(packet.channelId).catch(() => null) : null;
+    if (channel?.isTextBased?.()) {
+      const message = await channel.messages.fetch(packet.messageId).catch(() => null);
+      if (message) await message.delete().catch(() => null);
+    }
+    packets.delete(packet.id);
+  }
+  if (activePackets.length) saveData();
+  return { packetCount: activePackets.length };
+}
+
 function setupRedPackets(client) {
   loadData();
   loadAutoClaimData();
@@ -392,4 +412,4 @@ function setupRedPackets(client) {
   }));
 }
 
-module.exports = { redPacketCommand, setupRedPackets, setRedPacketAuditSender };
+module.exports = { redPacketCommand, setupRedPackets, setRedPacketAuditSender, clearGuildRedPackets };
