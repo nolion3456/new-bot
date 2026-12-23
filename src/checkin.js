@@ -49,6 +49,14 @@ function saveData() {
   fs.renameSync(temporary, dataFile);
 }
 
+function clearGuildCheckins(guildId) {
+  const config = getConfig(guildId);
+  const userCount = Object.keys(config.users || {}).length;
+  config.users = {};
+  saveData();
+  return { userCount };
+}
+
 function getConfig(guildId) {
   if (!checkins.has(guildId)) checkins.set(guildId, { minimum: 10, maximum: 10, streakBonus: 0, weeklyDays: 7, weeklyBonus: 0, users: {} });
   return checkins.get(guildId);
@@ -270,4 +278,4 @@ function setupCheckins(client) {
   }));
 }
 
-module.exports = { checkinCommand, setupCheckins, localDayKey };
+module.exports = { checkinCommand, setupCheckins, localDayKey, clearGuildCheckins };

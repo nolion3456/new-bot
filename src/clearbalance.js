@@ -8,6 +8,7 @@ const {
 const { clearGuildBalances } = require('./balance');
 const { clearGuildBank } = require('./bank');
 const { clearGuildRedPackets } = require('./redpacket');
+const { clearGuildCheckins } = require('./checkin');
 
 const clearBalanceCommand = new SlashCommandBuilder()
   .setName('clearbalance')
@@ -27,7 +28,7 @@ function confirmationEmbed() {
   return new EmbedBuilder()
     .setColor(0xed4245)
     .setTitle('⚠️ 确认清零服务器资产')
-    .setDescription('此操作会清除本服务器所有成员的：\n\n• 迷你币\n• 余额（大面额余额）\n• 银行存款\n\n此操作不可撤销，且不会影响其他服务器。请确认是否继续。');
+    .setDescription('此操作会清除本服务器所有成员的：\n\n• 迷你币\n• 余额（大面额余额）\n• 银行存款\n• 签到记录、连续签到和每周签到状态\n\n此操作不可撤销，且不会影响其他服务器。请确认是否继续。');
 }
 
 function confirmationButtons(userId) {
@@ -51,10 +52,11 @@ async function handleClearBalance(interaction) {
   if (action !== 'confirm') return false;
 
   const redPackets = await clearGuildRedPackets(interaction.client, interaction.guildId);
+  const checkins = clearGuildCheckins(interaction.guildId);
   const balances = clearGuildBalances(interaction.guildId);
   const bank = clearGuildBank(interaction.guildId);
   return interaction.update({
-    content: `已完成服务器资产清零。\n迷你币账户：${balances.miniCount} 个\n余额账户：${balances.majorCount} 个\n银行账户：${bank.accountCount} 个\n已删除未完成福袋：${redPackets.packetCount} 个`,
+    content: `已完成服务器资产清零。\n迷你币账户：${balances.miniCount} 个\n余额账户：${balances.majorCount} 个\n银行账户：${bank.accountCount} 个\n签到记录：${checkins.userCount} 个\n已删除未完成福袋：${redPackets.packetCount} 个`,
     embeds: [],
     components: [],
   });
