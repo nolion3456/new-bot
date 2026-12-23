@@ -127,7 +127,7 @@ function handleMessage(message) {
   saveData();
   if (payout > 0) {
     changeBalance(message.guild.id, message.author.id, payout, { reason: '聊天消息奖励', actorLabel: '系统（聊天奖励）' });
-    if (message.channel?.send) message.channel.send({ content: `💬 <@${message.author.id}> 达成聊天奖励，获得 **${formatMoney(payout)} ${getCurrencyName(message.guild.id)}**！今日已获得 ${formatMoney(state.earned)} / ${formatMoney(config.dailyLimit)}。` }).then((sent) => setTimeout(() => sent.delete().catch(() => null), 10000)).catch(() => null);
+    if (state.earned >= config.dailyLimit && message.channel?.send) message.channel.send({ content: `💬 <@${message.author.id}> 今日聊天奖励已达到上限：${formatMoney(config.dailyLimit)} ${getCurrencyName(message.guild.id)}。` }).then((sent) => setTimeout(() => sent.delete().catch(() => null), 10000)).catch(() => null);
   }
 }
 
