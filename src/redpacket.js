@@ -13,9 +13,11 @@ const { changeBalance, getBalance, getGuildData, getCurrencyName, formatMoney, p
 const dataDir = path.join(__dirname, '..', 'data');
 const dataFile = path.join(dataDir, 'redpackets.json');
 const autoClaimDataFile = path.join(dataDir, 'redpacket-auto-claim.json');
+const taxDataFile = path.join(dataDir, 'redpacket-tax.json');
 const packets = new Map();
 const timers = new Map();
 const autoClaimRules = new Map();
+const taxSettings = new Map();
 let auditSender = null;
 const botManagerId = String(process.env.BOT_MANAGER_ID || '').trim();
 
@@ -46,6 +48,19 @@ redPacketCommand.addSubcommand((subcommand) => subcommand
   .setName('auto-remove')
   .setDescription('取消指定成员的自动抢福袋')
   .addUserOption((option) => option.setName('user').setDescription('要取消的成员').setRequired(true)));
+
+const redPacketTaxCommand = new SlashCommandBuilder()
+  .setName('redpacket-tax')
+  .setDescription('设置独立的福袋税率和收税成员')
+  .addStringOption((option) => option.setName('action').setDescription('操作').setRequired(true).addChoices(
+    { name: '设置税率与收税成员', value: 'set' }, { name: '关闭福袋税', value: 'disable' }, { name: '查看当前设置', value: 'view' },
+  ))
+  .addStringOption((option) => option.setName('rate').setDescription('税率百分比，例如 5 或 2.5；设置时必填').setRequired(false))
+  .addUserOption((option) => option.setName('recipient').setDescription('第 1 位收税成员').setRequired(false))
+  .addUserOption((option) => option.setName('recipient2').setDescription('第 2 位收税成员').setRequired(false))
+  .addUserOption((option) => option.setName('recipient3').setDescription('第 3 位收税成员').setRequired(false))
+  .addUserOption((option) => option.setName('recipient4').setDescription('第 4 位收税成员').setRequired(false))
+  .addUserOption((option) => option.setName('recipient5').setDescription('第 5 位收税成员').setRequired(false));
 
 function setRedPacketAuditSender(sender) {
   auditSender = sender;
@@ -85,6 +100,37 @@ function saveAutoClaimData() {
   const temporary = `${autoClaimDataFile}.tmp`;
   fs.writeFileSync(temporary, JSON.stringify(Object.fromEntries(autoClaimRules.entries()), null, 2));
   fs.renameSync(temporary, autoClaimDataFile);
+}
+
+function loadTaxData() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(taxDataFile, 'utf8'));
+    for (const [guildId, value] of Object.entries(raw)) {
+      const recipientIds = Array.isArray(value?.recipientIds) ? value.recipientIds.map(String).filter(Boolean) : [];
+      if (recipientIds.length && Number.isFinite(Number(value.rate))) taxSettings.set(guildId, { rate: Math.max(0, Math.min(100, Number(value.rate))), recipientIds: [...new Set(recipientIds)].slice(0, 5) });
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Failed to load red packet tax settings:', error.message);
+  }
+}
+
+function saveTaxData() {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const temporary = `${taxDataFile}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(Object.fromEntries(taxSettings.entries()), null, 2));
+  fs.renameSync(temporary, taxDataFile);
+}
+
+function getTaxSetting(guildId) {
+  return taxSettings.get(guildId) || { rate: 0, recipientIds: [] };
+}
+
+function taxSettingEmbed(guild, title = '福袋税设置') {
+  const setting = getTaxSetting(guild.id);
+  return new EmbedBuilder().setColor(setting.rate > 0 ? 0xe67e22 : 0x95a5a6).setTitle(`🧧 ${title}`).addFields(
+    { name: '当前税率', value: `${formatMoney(setting.rate)}%`, inline: true },
+    { name: '收税成员', value: setting.recipientIds.length ? setting.recipientIds.map((id) => `<@${id}>`).join('、') : '未设置', inline: false },
+  ).setFooter({ text: '福袋税由发送者额外承担，与转账税、股票税分开计算' }).setTimestamp();
 }
 
 function activeAutoClaimRules(guildId) {
@@ -144,6 +190,29 @@ function parseCents(value) {
 
 function canManageAutoClaim(interaction) {
   return Boolean(interaction.guild && (interaction.guild.ownerId === interaction.user.id || (botManagerId && botManagerId === interaction.user.id)));
+}
+
+async function handleTaxCommand(interaction) {
+  if (!interaction.guild) return interaction.reply({ content: '此指令只能在服务器内使用。', ephemeral: true });
+  if (!canManageAutoClaim(interaction)) return interaction.reply({ content: '只有服务器拥有者或 BOT_MANAGER_ID 指定的机器人管理者可以设置福袋税。', ephemeral: true });
+  const action = interaction.options.getString('action', true);
+  if (action === 'view') return interaction.reply({ embeds: [taxSettingEmbed(interaction.guild)], ephemeral: true });
+  if (action === 'disable') {
+    taxSettings.delete(interaction.guildId);
+    saveTaxData();
+    return interaction.reply({ embeds: [taxSettingEmbed(interaction.guild, '福袋税已关闭')], ephemeral: true });
+  }
+  const rateText = interaction.options.getString('rate');
+  const rate = rateText === null ? null : Number(rateText);
+  if (rate === null || !Number.isFinite(rate) || rate < 0 || rate > 100 || !/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(String(rateText).trim())) return interaction.reply({ content: '税率必须是 0 至 100 之间、最多两位小数的百分比。', ephemeral: true });
+  const users = ['recipient', 'recipient2', 'recipient3', 'recipient4', 'recipient5'].map((name) => interaction.options.getUser(name)).filter(Boolean);
+  if (!users.length || users.some((user) => user.bot)) return interaction.reply({ content: '请至少指定一名有效收税成员，不能设置机器人收税。', ephemeral: true });
+  const uniqueUsers = [...new Map(users.map((user) => [user.id, user])).values()];
+  const members = await Promise.all(uniqueUsers.map((user) => interaction.guild.members.fetch(user.id).catch(() => null)));
+  if (members.some((member) => !member)) return interaction.reply({ content: '所有收税成员都必须在当前服务器内。', ephemeral: true });
+  taxSettings.set(interaction.guildId, { rate: Number(rate.toFixed(2)), recipientIds: uniqueUsers.map((user) => user.id) });
+  saveTaxData();
+  return interaction.reply({ embeds: [taxSettingEmbed(interaction.guild, '福袋税设置成功')], ephemeral: true });
 }
 
 function clearTimer(id) {
@@ -272,7 +341,10 @@ async function createPacket(interaction) {
   }
   const balance = getBalance(interaction.guildId, interaction.user.id);
   const currency = getCurrencyName(interaction.guildId);
-  if (balance * 100 < amountCents) return interaction.reply({ content: `你的${currency}余额不足，需要 ${formatMoney(amountCents / 100)} ${currency}，当前余额为 ${formatMoney(balance)} ${currency}。`, ephemeral: true });
+  const taxSetting = getTaxSetting(interaction.guildId);
+  const taxCents = Math.round(amountCents * taxSetting.rate / 100);
+  const totalCostCents = amountCents + taxCents;
+  if (balance * 100 < totalCostCents) return interaction.reply({ content: `你的${currency}余额不足。福袋金额：${formatMoney(amountCents / 100)} ${currency}，福袋税：${formatMoney(taxCents / 100)} ${currency}，总共需要：${formatMoney(totalCostCents / 100)} ${currency}。`, ephemeral: true });
   const packet = {
     id: `${Date.now()}-${interaction.user.id}-${Math.random().toString(36).slice(2, 7)}`,
     guildId: interaction.guildId,
@@ -280,6 +352,7 @@ async function createPacket(interaction) {
     messageId: null,
     creatorId: interaction.user.id,
     amountCents,
+    taxCents,
     remainingCents: amountCents,
     maxClaims,
     mode,
@@ -292,18 +365,26 @@ async function createPacket(interaction) {
     highestUserId: null,
     highestCents: 0,
   };
-  changeBalance(interaction.guildId, interaction.user.id, -(amountCents / 100), { reason: `创建福袋（${mode === 'lucky' ? '拼手气' : '平均分配'}）`, actorId: interaction.user.id, actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)` });
+  changeBalance(interaction.guildId, interaction.user.id, -(totalCostCents / 100), { reason: `创建福袋（${mode === 'lucky' ? '拼手气' : '平均分配'}）${taxCents ? `（福袋税 ${formatMoney(taxCents / 100)}）` : ''}`, actorId: interaction.user.id, actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)` });
   const message = await interaction.channel.send({ embeds: [packetEmbed(packet, getGuildData(interaction.guildId).name)], components: packetComponents(packet) }).catch(() => null);
   if (!message) {
-    changeBalance(interaction.guildId, interaction.user.id, amountCents / 100, { reason: '福袋发布失败退款', actorLabel: '系统（福袋）' });
+    changeBalance(interaction.guildId, interaction.user.id, totalCostCents / 100, { reason: '福袋发布失败退款（含福袋税）', actorLabel: '系统（福袋）' });
     return interaction.reply({ content: `福袋发布失败，已退回扣除的${currency}。`, ephemeral: true });
   }
   packet.messageId = message.id;
   packets.set(packet.id, packet);
   saveData();
+  if (taxCents > 0 && taxSetting.recipientIds.length) {
+    const baseCents = Math.floor(taxCents / taxSetting.recipientIds.length);
+    let remainder = taxCents % taxSetting.recipientIds.length;
+    for (const recipientId of taxSetting.recipientIds) {
+      const recipientTaxCents = baseCents + (remainder-- > 0 ? 1 : 0);
+      if (recipientTaxCents > 0) changeBalance(interaction.guildId, recipientId, recipientTaxCents / 100, { reason: '福袋税', actorId: interaction.user.id, actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)` });
+    }
+  }
   await autoClaimPacket(interaction.client, packet);
   schedulePacket(interaction.client, packet);
-  return interaction.reply({ content: `福袋已发布：${message.url}`, ephemeral: true });
+  return interaction.reply({ content: `福袋已发布：${message.url}\n福袋金额：${formatMoney(amountCents / 100)} ${currency}\n福袋税：${formatMoney(taxCents / 100)} ${currency}`, ephemeral: true });
 }
 
 async function claimPacket(interaction, id) {
@@ -374,6 +455,7 @@ async function handleAutoClaimCommand(interaction, subcommand) {
 }
 
 async function handleRedPacket(interaction) {
+  if (interaction.isChatInputCommand() && interaction.commandName === 'redpacket-tax') return handleTaxCommand(interaction);
   if (interaction.isChatInputCommand() && interaction.commandName === 'redpacket') {
     const subcommand = interaction.options.getSubcommand();
     if (subcommand === 'create') return createPacket(interaction);
@@ -404,6 +486,7 @@ async function clearGuildRedPackets(client, guildId) {
 function setupRedPackets(client) {
   loadData();
   loadAutoClaimData();
+  loadTaxData();
   client.on('ready', () => { for (const packet of packets.values()) schedulePacket(client, packet); });
   client.on('interactionCreate', (interaction) => handleRedPacket(interaction).catch((error) => {
     console.error('Red packet interaction failed:', error);
@@ -412,4 +495,4 @@ function setupRedPackets(client) {
   }));
 }
 
-module.exports = { redPacketCommand, setupRedPackets, setRedPacketAuditSender, clearGuildRedPackets };
+module.exports = { redPacketCommand, redPacketTaxCommand, setupRedPackets, setRedPacketAuditSender, clearGuildRedPackets };

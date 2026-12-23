@@ -25,7 +25,7 @@ const { transferCommand, transferTaxCommand, setupTransfers } = require('./trans
 const { exchangeCommand, setupExchange } = require('./exchange');
 const { shopCommand, ticketCommand, setupShop } = require('./shop');
 const { canManageGuild } = require('./permissions');
-const { redPacketCommand, setupRedPackets, setRedPacketAuditSender } = require('./redpacket');
+const { redPacketCommand, redPacketTaxCommand, setupRedPackets, setRedPacketAuditSender } = require('./redpacket');
 const { blacklistCommand, setupBlacklist, setBlacklistAuditSender, isBlacklisted, getBlacklistEntry } = require('./blacklist');
 const { workcheckCommand, setupWorkcheck } = require('./workcheck');
 const { bankCommand, setupBank } = require('./bank');
@@ -127,6 +127,7 @@ const commands = [
   shopCommand,
   ticketCommand,
   redPacketCommand,
+  redPacketTaxCommand,
   blacklistCommand,
   workcheckCommand,
   bankCommand,
