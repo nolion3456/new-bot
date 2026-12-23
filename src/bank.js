@@ -140,19 +140,46 @@ function interestModal(config) {
 }
 
 function publicEmbed(guild, config) {
+  const currency = getGuildData(guild.id).name;
   return new EmbedBuilder()
-    .setColor(0x3498db)
-    .setTitle('🏦 服务器银行')
-    .setDescription(`欢迎使用服务器银行。当前每日利息为 **${formatMoney(config.interestRate)}%**，按 UTC+8 每天计算。请选择下方操作，存款和提款都会以私密方式完成。`)
-    .addFields({ name: '银行货币', value: getGuildData(guild.id).name, inline: true }, { name: '利息时间', value: 'UTC+8 每日 00:00', inline: true })
-    .setFooter({ text: '存款和提款金额支持最多两位小数' });
+    .setColor(0x5865f2)
+    .setTitle('🏦 服务器银行｜资产管理中心')
+    .setDescription(`安全管理你的 **${currency}**，存款可以在每天 UTC+8 00:00 自动产生利息。\n\n请选择下方操作，所有个人数据都会以私密方式显示。`)
+    .addFields(
+      { name: '📈 每日利息', value: `**${formatMoney(config.interestRate)}%**`, inline: true },
+      { name: '🕛 结算时间', value: 'UTC+8 每日 00:00', inline: true },
+      { name: '🪙 使用币种', value: currency, inline: true },
+    )
+    .setFooter({ text: '金额支持最多两位小数｜利息会在查看或操作银行时自动结算' })
+    .setTimestamp();
 }
 
 function publicComponents() {
   return [new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('bank:deposit').setLabel('存款').setEmoji('💰').setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId('bank:withdraw').setLabel('提款').setEmoji('💸').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('bank:balance').setLabel('查询余额').setEmoji('📊').setStyle(ButtonStyle.Secondary),
   )];
+}
+
+function balanceEmbed(guildId, userId) {
+  const { config, account } = applyInterest(guildId, userId);
+  const currency = getGuildData(guildId).name;
+  const wallet = getBalance(guildId, userId);
+  const nextInterest = account.balance > 0 ? roundMoney(account.balance * config.interestRate / 100) : 0;
+  return new EmbedBuilder()
+    .setColor(0x57f287)
+    .setTitle('📊 我的银行资产')
+    .setDescription('这是你的个人资产概览，只有你可以看到。')
+    .addFields(
+      { name: '👛 钱包余额', value: `**${formatMoney(wallet)} ${currency}**`, inline: true },
+      { name: '🏦 银行余额', value: `**${formatMoney(account.balance)} ${currency}**`, inline: true },
+      { name: '✨ 下次预计利息', value: `**+${formatMoney(nextInterest)} ${currency}**`, inline: false },
+      { name: '📈 当前利率', value: `${formatMoney(config.interestRate)}% / 天`, inline: true },
+      { name: '🕛 下次结算', value: 'UTC+8 下一个 00:00', inline: true },
+    )
+    .setFooter({ text: '查看余额时会自动补发尚未结算的利息' })
+    .setTimestamp();
 }
 
 function amountModal(action, guildId, userId) {
@@ -214,6 +241,11 @@ async function handleBank(interaction) {
   if (interaction.isButton() && (interaction.customId === 'bank:deposit' || interaction.customId === 'bank:withdraw')) {
     if (!interaction.inGuild()) return interaction.reply({ content: '此面板只能在服务器内使用。', ephemeral: true });
     return interaction.showModal(amountModal(interaction.customId === 'bank:deposit' ? 'deposit' : 'withdraw', interaction.guildId, interaction.user.id));
+  }
+
+  if (interaction.isButton() && interaction.customId === 'bank:balance') {
+    if (!interaction.inGuild()) return interaction.reply({ content: '此面板只能在服务器内使用。', ephemeral: true });
+    return interaction.reply({ embeds: [balanceEmbed(interaction.guildId, interaction.user.id)], ephemeral: true });
   }
 
   if (interaction.isModalSubmit() && interaction.customId.startsWith('bank:amount:')) {
