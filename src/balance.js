@@ -184,6 +184,16 @@ function setBalanceAuditSender(sender) {
   balanceAuditSender = sender;
 }
 
+function clearGuildBalances(guildId) {
+  const data = getGuildData(guildId);
+  const miniCount = Object.keys(data.balances || {}).length;
+  const majorCount = Object.keys(data.majorBalances || {}).length;
+  data.balances = {};
+  data.majorBalances = {};
+  saveData();
+  return { miniCount, majorCount };
+}
+
 function panelEmbed(guild, user) {
   const data = getGuildData(guild.id);
   const balance = getBalance(guild.id, user.id);
@@ -358,4 +368,4 @@ function setupBalances(client) {
   }));
 }
 
-module.exports = { balanceCommand, balanceNameCommand, miniTotalCommand, miniTotalSettingsCommand, setupBalances, setBalanceAuditSender, roundMoney, parseMoney, formatMoney, getBalance, getMiniLeaderboard, getLeaderboard, getMiniTotal, getTotalSettings, changeBalance, getMajorBalance, changeMajorBalance, getGuildData, getCurrencyName };
+module.exports = { balanceCommand, balanceNameCommand, miniTotalCommand, miniTotalSettingsCommand, setupBalances, setBalanceAuditSender, roundMoney, parseMoney, formatMoney, getBalance, getMiniLeaderboard, getLeaderboard, getMiniTotal, getTotalSettings, changeBalance, getMajorBalance, changeMajorBalance, getGuildData, getCurrencyName, clearGuildBalances };

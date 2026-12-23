@@ -31,6 +31,7 @@ const { workcheckCommand, setupWorkcheck } = require('./workcheck');
 const { bankCommand, setupBank } = require('./bank');
 const { stockCommand, stockSettingsCommand, setupStocks } = require('./stock');
 const { robloxCommand, robuxCommand, setupRobux } = require('./robux');
+const { clearBalanceCommand, setupClearBalance } = require('./clearbalance');
 const token = process.env.DISCORD_TOKEN;
 const priorityGuildIds = [...new Set(String(process.env.DISCORD_GUILD_IDS || process.env.DISCORD_GUILD_ID || '')
   .split(/[\s,;]+/)
@@ -133,6 +134,7 @@ const commands = [
   stockSettingsCommand,
   robloxCommand,
   robuxCommand,
+  clearBalanceCommand,
 ].map((command) => command.toJSON());
 
 const client = new Client({
@@ -527,7 +529,7 @@ client.on('interactionCreate', async (interaction) => {
     const entry = getBlacklistEntry(interaction.user.id);
     return interaction.reply({ content: `你已被限制使用本机器人。\n原因：${entry?.reason || '未提供原因'}`, ephemeral: true }).catch(() => null);
   }
-  if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isChannelSelectMenu?.() || interaction.isRoleSelectMenu?.()) && (interaction.customId.startsWith('balance:') || interaction.customId.startsWith('checkin:') || interaction.customId.startsWith('auction:') || interaction.customId.startsWith('gamble:') || interaction.customId.startsWith('exchange:') || interaction.customId.startsWith('shop:') || interaction.customId.startsWith('redpacket:') || interaction.customId.startsWith('workcheck:') || interaction.customId.startsWith('bank:') || interaction.customId.startsWith('stock:') || interaction.customId.startsWith('stock2:'))) return;
+  if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isChannelSelectMenu?.() || interaction.isRoleSelectMenu?.()) && (interaction.customId.startsWith('balance:') || interaction.customId.startsWith('checkin:') || interaction.customId.startsWith('auction:') || interaction.customId.startsWith('gamble:') || interaction.customId.startsWith('exchange:') || interaction.customId.startsWith('shop:') || interaction.customId.startsWith('redpacket:') || interaction.customId.startsWith('workcheck:') || interaction.customId.startsWith('bank:') || interaction.customId.startsWith('stock:') || interaction.customId.startsWith('stock2:') || interaction.customId.startsWith('clearbalance:'))) return;
   if (!interaction.isChatInputCommand() && !interaction.isButton() && !interaction.isChannelSelectMenu() && !interaction.isStringSelectMenu()) return;
 
   try {
@@ -869,6 +871,7 @@ setupBlacklist(client);
 setupBank(client);
 setupStocks(client);
 setupRobux(client);
+setupClearBalance(client);
 setupBalances(client);
 setupLeaderboard(client);
 setupCheckins(client);

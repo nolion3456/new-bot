@@ -257,4 +257,12 @@ function setupBank(client) {
   }));
 }
 
-module.exports = { bankCommand, setupBank };
+function clearGuildBank(guildId) {
+  const config = getConfig(guildId);
+  const accountCount = Object.keys(config.accounts || {}).length;
+  config.accounts = {};
+  saveData();
+  return { accountCount };
+}
+
+module.exports = { bankCommand, setupBank, clearGuildBank };
