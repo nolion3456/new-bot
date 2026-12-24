@@ -16,7 +16,7 @@ const {
   StringSelectMenuBuilder,
   StringSelectMenuOptionBuilder,
 } = require('discord.js');
-const { balanceCommand, balanceNameCommand, miniTotalCommand, miniTotalSettingsCommand, setupBalances, setBalanceAuditSender, formatMoney, parseMoney, changeBalance } = require('./balance');
+const { balanceCommand, balanceNameCommand, miniTotalCommand, miniTotalSettingsCommand, setupBalances, setBalanceAuditSender, formatMoney, parseMoney, changeBalance, getCurrencyName } = require('./balance');
 const { leaderboardCommand, setupLeaderboard } = require('./leaderboard');
 const { checkinCommand, setupCheckins } = require('./checkin');
 const { auctionCommand, setupAuctions } = require('./auction');
@@ -32,7 +32,7 @@ const { bankCommand, setupBank } = require('./bank');
 const { stockCommand, stockSettingsCommand, setupStocks } = require('./stock');
 const { robloxCommand, robuxCommand, setupRobux } = require('./robux');
 const { clearBalanceCommand, setupClearBalance } = require('./clearbalance');
-const { chatRewardCommand, setupChatRewards } = require('./chatreward');
+const { chatRewardCommand, setupChatRewards, setChatRewardAuditSender } = require('./chatreward');
 const token = process.env.DISCORD_TOKEN;
 const priorityGuildIds = [...new Set(String(process.env.DISCORD_GUILD_IDS || process.env.DISCORD_GUILD_ID || '')
   .split(/[\s,;]+/)
@@ -469,6 +469,26 @@ setBalanceAuditSender(async ({ guildId, userId, amount, before, after, currency,
     )
     .setTimestamp();
   await sendAudit(guild, embed, 'balanceChange', `balance:${userId}:${before}:${after}:${amount}:${reason || ''}:${actorId || ''}`);
+});
+
+setChatRewardAuditSender(async ({ guildId, hourKey, entries }) => {
+  const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId).catch(() => null);
+  if (!guild || !entries.length) return;
+  const currency = getCurrencyName(guildId);
+  const lines = [];
+  for (const [userId, amount] of entries) {
+    const user = await client.users.fetch(userId).catch(() => null);
+    lines.push(`${user ? user.tag : `<@${userId}>`} (<@${userId}>)：+${formatMoney(amount)} ${currency}`);
+  }
+  const start = hourKey * 3_600_000;
+  const end = start + 3_600_000;
+  const embed = new EmbedBuilder()
+    .setColor(0x57f287)
+    .setTitle('💬 聊天奖励每小时汇总')
+    .setDescription(`统计时段：<t:${Math.floor(start / 1000)}:f> 至 <t:${Math.floor(end / 1000)}:f>\n\n${lines.join('\n').slice(0, 3900)}`)
+    .addFields({ name: '获得奖励成员数', value: String(entries.length), inline: true })
+    .setTimestamp();
+  await sendAudit(guild, embed, 'balanceChange', `chat-reward-hour:${guildId}:${hourKey}`);
 });
 
 setRedPacketAuditSender(async ({ guild, packet, memberIds }) => {

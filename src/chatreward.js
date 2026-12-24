@@ -7,6 +7,8 @@ const { changeBalance, getBalance, getCurrencyName, formatMoney, parseMoney, rou
 const dataDir = path.join(__dirname, '..', 'data');
 const dataFile = path.join(dataDir, 'chat-rewards.json');
 const configs = new Map();
+const hourlyAwards = new Map();
+let auditSender = null;
 
 const chatRewardCommand = new SlashCommandBuilder()
   .setName('chat-reward')
@@ -54,6 +56,24 @@ function getConfig(guildId) {
 
 function utc8DayKey() {
   return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function currentHourKey() {
+  return Math.floor(Date.now() / 3_600_000);
+}
+
+function setChatRewardAuditSender(sender) {
+  auditSender = sender;
+}
+
+async function flushHourlyAwards() {
+  const hourNow = currentHourKey();
+  for (const [key, entries] of hourlyAwards) {
+    const [guildId, hourKey] = key.split(':');
+    if (Number(hourKey) >= hourNow) continue;
+    hourlyAwards.delete(key);
+    if (entries.size && auditSender) await auditSender({ guildId, hourKey: Number(hourKey), entries: [...entries.entries()] }).catch((error) => console.error('Chat reward audit failed:', error.message));
+  }
 }
 
 function isManager(interaction) {
@@ -126,7 +146,11 @@ function handleMessage(message) {
   config.users[message.author.id] = state;
   saveData();
   if (payout > 0) {
-    changeBalance(message.guild.id, message.author.id, payout, { reason: '聊天消息奖励', actorLabel: '系统（聊天奖励）' });
+    changeBalance(message.guild.id, message.author.id, payout, { reason: '聊天消息奖励', actorLabel: '系统（聊天奖励）', skipAudit: true });
+    const awardKey = `${message.guild.id}:${currentHourKey()}`;
+    if (!hourlyAwards.has(awardKey)) hourlyAwards.set(awardKey, new Map());
+    const awards = hourlyAwards.get(awardKey);
+    awards.set(message.author.id, roundMoney((awards.get(message.author.id) || 0) + payout));
     if (state.earned >= config.dailyLimit && message.channel?.send) message.channel.send({ content: `💬 <@${message.author.id}> 今日聊天奖励已达到上限：${formatMoney(config.dailyLimit)} ${getCurrencyName(message.guild.id)}。` }).then((sent) => setTimeout(() => sent.delete().catch(() => null), 10000)).catch(() => null);
   }
 }
@@ -139,6 +163,7 @@ function setupChatRewards(client) {
     if (interaction.replied || interaction.deferred) interaction.followUp(response).catch(() => null); else interaction.reply(response).catch(() => null);
   }));
   client.on('messageCreate', handleMessage);
+  setInterval(() => flushHourlyAwards().catch((error) => console.error('Chat reward hourly flush failed:', error)), 60_000);
 }
 
-module.exports = { chatRewardCommand, setupChatRewards };
+module.exports = { chatRewardCommand, setupChatRewards, setChatRewardAuditSender };
