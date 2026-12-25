@@ -271,6 +271,21 @@ function claimForUser(packet, userId) {
   return cents;
 }
 
+function applyClaimTax(packet, userId, grossCents) {
+  const setting = getTaxSetting(packet.guildId);
+  const taxCents = setting.recipientIds.length ? Math.round(grossCents * setting.rate / 100) : 0;
+  const netCents = grossCents - taxCents;
+  if (taxCents > 0) {
+    const baseCents = Math.floor(taxCents / setting.recipientIds.length);
+    let remainder = taxCents % setting.recipientIds.length;
+    for (const recipientId of setting.recipientIds) {
+      const recipientTaxCents = baseCents + (remainder-- > 0 ? 1 : 0);
+      if (recipientTaxCents > 0) changeBalance(packet.guildId, recipientId, recipientTaxCents / 100, { reason: '福袋税（领取者承担）', actorId: userId, actorLabel: `福袋领取者 (<@${userId}>)` });
+    }
+  }
+  return { taxCents, netCents };
+}
+
 async function autoClaimPacket(client, packet) {
   if (!autoClaimIdsForGuild(packet.guildId).length) return false;
   const guild = client.guilds.cache.get(packet.guildId) || await client.guilds.fetch(packet.guildId).catch(() => null);
@@ -286,7 +301,8 @@ async function autoClaimPacket(client, packet) {
     if (!permissions?.has(PermissionFlagsBits.ViewChannel)) continue;
     const cents = claimForUser(packet, userId);
     if (!cents) continue;
-    changeBalance(packet.guildId, userId, cents / 100, { reason: `自动抢到福袋（${packet.mode === 'lucky' ? '拼手气' : '平均分配'}）`, actorLabel: '系统（福袋自动领取）' });
+    const { taxCents, netCents } = applyClaimTax(packet, userId, cents);
+    if (netCents > 0) changeBalance(packet.guildId, userId, netCents / 100, { reason: `自动抢到福袋（${packet.mode === 'lucky' ? '拼手气' : '平均分配'}）${taxCents ? `（福袋税 ${formatMoney(taxCents / 100)}）` : ''}`, actorLabel: '系统（福袋自动领取）' });
     claimed = true;
   }
   if (!claimed) return false;
@@ -341,10 +357,7 @@ async function createPacket(interaction) {
   }
   const balance = getBalance(interaction.guildId, interaction.user.id);
   const currency = getCurrencyName(interaction.guildId);
-  const taxSetting = getTaxSetting(interaction.guildId);
-  const taxCents = Math.round(amountCents * taxSetting.rate / 100);
-  const totalCostCents = amountCents + taxCents;
-  if (balance * 100 < totalCostCents) return interaction.reply({ content: `你的${currency}余额不足。福袋金额：${formatMoney(amountCents / 100)} ${currency}，福袋税：${formatMoney(taxCents / 100)} ${currency}，总共需要：${formatMoney(totalCostCents / 100)} ${currency}。`, ephemeral: true });
+  if (balance * 100 < amountCents) return interaction.reply({ content: `你的${currency}余额不足，需要 ${formatMoney(amountCents / 100)} ${currency}，当前余额为 ${formatMoney(balance)} ${currency}。`, ephemeral: true });
   const packet = {
     id: `${Date.now()}-${interaction.user.id}-${Math.random().toString(36).slice(2, 7)}`,
     guildId: interaction.guildId,
@@ -352,7 +365,6 @@ async function createPacket(interaction) {
     messageId: null,
     creatorId: interaction.user.id,
     amountCents,
-    taxCents,
     remainingCents: amountCents,
     maxClaims,
     mode,
@@ -365,26 +377,19 @@ async function createPacket(interaction) {
     highestUserId: null,
     highestCents: 0,
   };
-  changeBalance(interaction.guildId, interaction.user.id, -(totalCostCents / 100), { reason: `创建福袋（${mode === 'lucky' ? '拼手气' : '平均分配'}）${taxCents ? `（福袋税 ${formatMoney(taxCents / 100)}）` : ''}`, actorId: interaction.user.id, actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)` });
+  changeBalance(interaction.guildId, interaction.user.id, -(amountCents / 100), { reason: `创建福袋（${mode === 'lucky' ? '拼手气' : '平均分配'}）`, actorId: interaction.user.id, actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)` });
   const message = await interaction.channel.send({ embeds: [packetEmbed(packet, getGuildData(interaction.guildId).name)], components: packetComponents(packet) }).catch(() => null);
   if (!message) {
-    changeBalance(interaction.guildId, interaction.user.id, totalCostCents / 100, { reason: '福袋发布失败退款（含福袋税）', actorLabel: '系统（福袋）' });
+    changeBalance(interaction.guildId, interaction.user.id, amountCents / 100, { reason: '福袋发布失败退款', actorLabel: '系统（福袋）' });
     return interaction.reply({ content: `福袋发布失败，已退回扣除的${currency}。`, ephemeral: true });
   }
   packet.messageId = message.id;
   packets.set(packet.id, packet);
   saveData();
-  if (taxCents > 0 && taxSetting.recipientIds.length) {
-    const baseCents = Math.floor(taxCents / taxSetting.recipientIds.length);
-    let remainder = taxCents % taxSetting.recipientIds.length;
-    for (const recipientId of taxSetting.recipientIds) {
-      const recipientTaxCents = baseCents + (remainder-- > 0 ? 1 : 0);
-      if (recipientTaxCents > 0) changeBalance(interaction.guildId, recipientId, recipientTaxCents / 100, { reason: '福袋税', actorId: interaction.user.id, actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)` });
-    }
-  }
   await autoClaimPacket(interaction.client, packet);
   schedulePacket(interaction.client, packet);
-  return interaction.reply({ content: `福袋已发布：${message.url}\n福袋金额：${formatMoney(amountCents / 100)} ${currency}\n福袋税：${formatMoney(taxCents / 100)} ${currency}`, ephemeral: true });
+  const taxSetting = getTaxSetting(interaction.guildId);
+  return interaction.reply({ content: `福袋已发布：${message.url}\n福袋金额：${formatMoney(amountCents / 100)} ${currency}\n福袋税：由领取者承担（当前 ${formatMoney(taxSetting.rate)}%）`, ephemeral: true });
 }
 
 async function claimPacket(interaction, id) {
@@ -402,10 +407,11 @@ async function claimPacket(interaction, id) {
   }
   const cents = claimForUser(packet, interaction.user.id);
   if (!cents) return interaction.reply({ content: '这个福袋已经被抢完了。', ephemeral: true });
-  const result = changeBalance(interaction.guildId, interaction.user.id, cents / 100, { reason: `抢到福袋（${packet.mode === 'lucky' ? '拼手气' : '平均分配'}）`, actorLabel: '系统（福袋）' });
+  const { taxCents, netCents } = applyClaimTax(packet, interaction.user.id, cents);
+  const result = netCents > 0 ? changeBalance(interaction.guildId, interaction.user.id, netCents / 100, { reason: `抢到福袋（${packet.mode === 'lucky' ? '拼手气' : '平均分配'}）${taxCents ? `（福袋税 ${formatMoney(taxCents / 100)}）` : ''}`, actorLabel: '系统（福袋）' }) : { after: getBalance(interaction.guildId, interaction.user.id) };
   saveData();
   const currency = getGuildData(interaction.guildId).name;
-  const embed = new EmbedBuilder().setColor(0x57f287).setTitle('🧧 福袋领取成功').setDescription(`你抢到了 **${formatMoney(cents / 100)} ${currency}**！`).addFields({ name: '领取后余额', value: `${formatMoney(result.after)} ${currency}`, inline: true }, { name: '剩余名额', value: `${packet.maxClaims - packet.claims.length}`, inline: true }).setTimestamp();
+  const embed = new EmbedBuilder().setColor(0x57f287).setTitle('🧧 福袋领取成功').setDescription(`你抢到了 **${formatMoney(cents / 100)} ${currency}**！\n福袋税：${formatMoney(taxCents / 100)} ${currency}\n实际到账：**${formatMoney(netCents / 100)} ${currency}**`).addFields({ name: '领取后余额', value: `${formatMoney(result.after)} ${currency}`, inline: true }, { name: '剩余名额', value: `${packet.maxClaims - packet.claims.length}`, inline: true }).setTimestamp();
   await interaction.reply({ embeds: [embed], ephemeral: true });
   if (packet.claims.length >= packet.maxClaims || packet.remainingCents <= 0) await finishPacket(interaction.client, id, 'claimed');
   else {
