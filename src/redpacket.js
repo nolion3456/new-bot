@@ -167,6 +167,8 @@ function normalizePacket(packet) {
     maxClaims: Number(packet.maxClaims) || 1,
     claims: Array.isArray(packet.claims) ? packet.claims : [],
     allocations: packet.allocations && typeof packet.allocations === 'object' ? packet.allocations : {},
+    luckyAllocations: Array.isArray(packet.luckyAllocations) ? packet.luckyAllocations.map(Number).filter((amount) => Number.isInteger(amount) && amount > 0) : [],
+    luckyAllocationIndex: Number.isInteger(Number(packet.luckyAllocationIndex)) ? Number(packet.luckyAllocationIndex) : null,
     status: packet.status || 'active',
   };
 }
@@ -250,13 +252,36 @@ function packetComponents(packet) {
     .setDisabled(packet.status !== 'active'))];
 }
 
+function createLuckyAllocations(totalCents, count) {
+  if (count <= 1) return [totalCents];
+  const distributable = totalCents - count;
+  if (distributable <= 0) return Array(count).fill(1);
+  const weights = Array.from({ length: count }, () => -Math.log(Math.max(Number.EPSILON, Math.random())));
+  const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
+  const exact = weights.map((weight) => distributable * weight / weightTotal);
+  const allocations = exact.map((amount) => Math.floor(amount) + 1);
+  let remainder = totalCents - allocations.reduce((sum, amount) => sum + amount, 0);
+  exact.map((amount, index) => ({ index, fraction: amount - Math.floor(amount), tie: Math.random() }))
+    .sort((a, b) => b.fraction - a.fraction || b.tie - a.tie)
+    .slice(0, remainder)
+    .forEach(({ index }) => { allocations[index] += 1; });
+  for (let index = allocations.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [allocations[index], allocations[swapIndex]] = [allocations[swapIndex], allocations[index]];
+  }
+  return allocations;
+}
+
 function allocate(packet) {
   const remainingClaims = packet.maxClaims - packet.claims.length;
   if (remainingClaims <= 1) return packet.remainingCents;
   if (packet.mode === 'average') return Math.floor(packet.remainingCents / remainingClaims);
-  const min = 1;
-  const max = packet.remainingCents - min * (remainingClaims - 1);
-  return min + Math.floor(Math.random() * Math.max(1, max - min + 1));
+  if (!Array.isArray(packet.luckyAllocations) || packet.luckyAllocations.length !== packet.maxClaims || packet.luckyAllocationIndex === null) {
+    packet.luckyAllocations = createLuckyAllocations(packet.remainingCents, remainingClaims);
+    packet.luckyAllocationIndex = 0;
+  }
+  const cents = packet.luckyAllocations[packet.luckyAllocationIndex++] || packet.remainingCents;
+  return Math.min(cents, packet.remainingCents - (remainingClaims - 1));
 }
 
 function claimForUser(packet, userId) {
@@ -378,6 +403,8 @@ async function createPacket(interaction) {
     status: 'active',
     claims: [],
     allocations: {},
+    luckyAllocations: mode === 'lucky' ? createLuckyAllocations(amountCents, maxClaims) : [],
+    luckyAllocationIndex: 0,
     highestUserId: null,
     highestCents: 0,
   };
