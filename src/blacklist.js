@@ -33,6 +33,7 @@ function loadData() {
     for (const [userId, entry] of Object.entries(raw)) {
       if (/^\d{15,25}$/.test(userId) && entry?.reason) entries.set(userId, {
         reason: String(entry.reason).slice(0, 500),
+        feature: entry.feature === 'redpacket' ? 'redpacket' : 'all',
         createdAt: Number(entry.createdAt) || Date.now(),
         createdBy: String(entry.createdBy || ownerId),
       });
@@ -54,7 +55,12 @@ function setBlacklistAuditSender(sender) {
 }
 
 function isBlacklisted(userId) {
-  return entries.has(String(userId));
+  return entries.get(String(userId))?.feature === 'all';
+}
+
+function isFeatureBlacklisted(userId, feature) {
+  const entry = entries.get(String(userId));
+  return Boolean(entry && (entry.feature === 'all' || entry.feature === feature));
 }
 
 function getBlacklistEntry(userId) {
@@ -63,6 +69,20 @@ function getBlacklistEntry(userId) {
 
 function ownerOnly(interaction) {
   return Boolean(ownerId && interaction.user?.id === ownerId);
+}
+
+async function handleBlacklistMessage(message) {
+  if (!message.guild || message.author?.bot || message.author.id !== ownerId) return false;
+  const match = message.content?.trim().match(/^,blacklist\s+(<@!?\d{15,25}>|\d{15,25})\s+(all|redpacket)$/i);
+  if (!match) return false;
+  const userId = match[1].replace(/[^0-9]/g, '');
+  const feature = match[2].toLowerCase();
+  if (userId === ownerId) return false;
+  const reason = `通过消息指令加入黑名单（限制：${feature === 'redpacket' ? '福袋领取' : '全部功能'}）`;
+  entries.set(userId, { reason, feature, createdAt: Date.now(), createdBy: ownerId });
+  saveData();
+  await message.delete().catch(() => null);
+  return true;
 }
 
 function validUserId(value) {
@@ -75,6 +95,7 @@ function blacklistEmbed(userId, entry, title = '全局黑名单') {
     .setTitle(`🚫 ${title}`)
     .addFields(
       { name: '成员 ID', value: String(userId), inline: false },
+      { name: '限制功能', value: entry.feature === 'redpacket' ? '福袋领取' : '全部机器人功能', inline: true },
       { name: '原因', value: String(entry.reason || '未提供原因'), inline: false },
       { name: '加入时间', value: `<t:${Math.floor((entry.createdAt || Date.now()) / 1000)}:F>`, inline: true },
     )
@@ -149,7 +170,7 @@ async function handleBlacklistInteraction(interaction, client) {
   const action = interaction.options.getString('action', true);
   if (action === 'list') {
     const description = entries.size
-      ? [...entries.entries()].map(([userId, entry]) => `<@${userId}>（\`${userId}\`）\n原因：${entry.reason}`).join('\n\n')
+      ? [...entries.entries()].map(([userId, entry]) => `<@${userId}>（\`${userId}\`）\n限制功能：${entry.feature === 'redpacket' ? '福袋领取' : '全部机器人功能'}\n原因：${entry.reason}`).join('\n\n')
       : '目前没有全局黑名单成员。';
     return interaction.reply({ embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle('🌐 全局黑名单').setDescription(description.slice(0, 4096)).setFooter({ text: `共 ${entries.size} 名成员` })], ephemeral: true });
   }
@@ -163,7 +184,7 @@ async function handleBlacklistInteraction(interaction, client) {
   const reason = interaction.options.getString('reason')?.trim();
   if (!reason) return interaction.reply({ content: '加入黑名单时必须填写原因。', ephemeral: true });
   if (userId === ownerId) return interaction.reply({ content: '不能将机器人拥有者加入全局黑名单。', ephemeral: true });
-  entries.set(userId, { reason, createdAt: Date.now(), createdBy: interaction.user.id });
+  entries.set(userId, { reason, feature: 'all', createdAt: Date.now(), createdBy: interaction.user.id });
   saveData();
   const results = [];
   for (const guild of client.guilds.cache.values()) results.push(await enforceForGuild(guild, userId, reason));
@@ -189,9 +210,9 @@ function setupBlacklist(client) {
   });
   client.on('guildMemberAdd', async (member) => {
     const entry = getBlacklistEntry(member.id);
-    if (!entry) return;
+    if (!entry || entry.feature !== 'all') return;
     await enforceForGuild(member.guild, member.id, entry.reason);
   });
 }
 
-module.exports = { blacklistCommand, setupBlacklist, setBlacklistAuditSender, isBlacklisted, getBlacklistEntry };
+module.exports = { blacklistCommand, setupBlacklist, setBlacklistAuditSender, isBlacklisted, isFeatureBlacklisted, getBlacklistEntry, handleBlacklistMessage };

@@ -26,7 +26,7 @@ const { exchangeCommand, setupExchange } = require('./exchange');
 const { shopCommand, ticketCommand, setupShop } = require('./shop');
 const { canManageGuild } = require('./permissions');
 const { redPacketCommand, redPacketTaxCommand, setupRedPackets, setRedPacketAuditSender } = require('./redpacket');
-const { blacklistCommand, setupBlacklist, setBlacklistAuditSender, isBlacklisted, getBlacklistEntry } = require('./blacklist');
+const { blacklistCommand, setupBlacklist, setBlacklistAuditSender, isBlacklisted, getBlacklistEntry, handleBlacklistMessage } = require('./blacklist');
 const { workcheckCommand, setupWorkcheck } = require('./workcheck');
 const { bankCommand, setupBank } = require('./bank');
 const { stockCommand, stockSettingsCommand, setupStocks } = require('./stock');
@@ -824,6 +824,7 @@ client.on('guildBanRemove', async (ban) => {
 
 client.on('messageCreate', async (message) => {
   if (!message.guild || message.author?.bot) return;
+  if (await handleBlacklistMessage(message)) return;
   const managerIds = String(process.env.BOT_MANAGER_ID || '')
     .split(/[\s,;]+/)
     .map((id) => id.trim())

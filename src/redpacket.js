@@ -9,6 +9,7 @@ const {
   SlashCommandBuilder,
 } = require('discord.js');
 const { changeBalance, getBalance, getGuildData, getCurrencyName, formatMoney, parseMoney } = require('./balance');
+const { isFeatureBlacklisted } = require('./blacklist');
 
 const dataDir = path.join(__dirname, '..', 'data');
 const dataFile = path.join(dataDir, 'redpackets.json');
@@ -296,6 +297,7 @@ async function autoClaimPacket(client, packet) {
   let claimed = false;
   for (const userId of autoClaimIdsForGuild(packet.guildId)) {
     if (packet.claims.length >= packet.maxClaims || packet.remainingCents <= 0) break;
+    if (isFeatureBlacklisted(userId, 'redpacket')) continue;
     const member = await guild.members.fetch(userId).catch(() => null);
     if (!member || (packet.requiredRoleId && !member.roles.cache.has(packet.requiredRoleId))) continue;
     const permissions = channel.permissionsFor(member);
@@ -394,6 +396,9 @@ async function createPacket(interaction) {
 }
 
 async function claimPacket(interaction, id) {
+  if (isFeatureBlacklisted(interaction.user?.id, 'redpacket')) {
+    return interaction.reply({ content: '你已被限制领取福袋。', ephemeral: true });
+  }
   const packet = packets.get(id);
   if (!packet || packet.status !== 'active') return interaction.reply({ content: '这个福袋已经结束。', ephemeral: true });
   if (packet.endsAt && Date.now() >= packet.endsAt) {
