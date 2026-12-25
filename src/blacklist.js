@@ -9,15 +9,17 @@ const {
 const dataDir = path.join(__dirname, '..', 'data');
 const dataFile = path.join(dataDir, 'global-blacklist.json');
 const ownerId = String(process.env.BOT_OWNER_ID || process.env.DISCORD_OWNER_ID || '').trim();
+const botManagerIds = String(process.env.BOT_MANAGER_ID || '')
+  .split(/[\s,;]+/).map((id) => id.trim()).filter(Boolean);
 const entries = new Map();
 let auditSender = null;
 
 const blacklistCommand = new SlashCommandBuilder()
   .setName('blacklist')
-  .setDescription('机器人拥有者管理全局黑名单')
+  .setDescription('机器人管理员管理本服务器黑名单')
   // Discord API values: UserInstall = 1; BotDM = 1; PrivateChannel = 2.
-  .setIntegrationTypes(1)
-  .setContexts(1, 2)
+  .setIntegrationTypes(0)
+  .setContexts(0)
   .addStringOption((option) => option.setName('action').setDescription('操作').setRequired(true).addChoices(
     { name: '加入黑名单并处理现有服务器', value: 'add' },
     { name: 'ban：加入黑名单并预设自动封禁', value: 'ban' },
@@ -30,13 +32,18 @@ const blacklistCommand = new SlashCommandBuilder()
 function loadData() {
   try {
     const raw = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
-    for (const [userId, entry] of Object.entries(raw)) {
-      if (/^\d{15,25}$/.test(userId) && entry?.reason) entries.set(userId, {
-        reason: String(entry.reason).slice(0, 500),
-        feature: entry.feature === 'redpacket' ? 'redpacket' : 'all',
-        createdAt: Number(entry.createdAt) || Date.now(),
-        createdBy: String(entry.createdBy || ownerId),
-      });
+    for (const [guildId, guildEntries] of Object.entries(raw)) {
+      if (!/^\d{15,25}$/.test(guildId) || !guildEntries || typeof guildEntries !== 'object') continue;
+      for (const [userId, entry] of Object.entries(guildEntries)) {
+        if (/^\d{15,25}$/.test(userId) && entry?.reason) entries.set(`${guildId}:${userId}`, {
+          guildId,
+          userId,
+          reason: String(entry.reason).slice(0, 500),
+          feature: ['redpacket', 'tax'].includes(entry.feature) ? entry.feature : 'all',
+          createdAt: Number(entry.createdAt) || Date.now(),
+          createdBy: String(entry.createdBy || ''),
+        });
+      }
     }
   } catch (error) {
     if (error.code !== 'ENOENT') console.error('Failed to load global blacklist:', error.message);
@@ -46,7 +53,12 @@ function loadData() {
 function saveData() {
   fs.mkdirSync(dataDir, { recursive: true });
   const temporary = `${dataFile}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify(Object.fromEntries(entries.entries()), null, 2));
+  const output = {};
+  for (const entry of entries.values()) {
+    if (!output[entry.guildId]) output[entry.guildId] = {};
+    output[entry.guildId][entry.userId] = { reason: entry.reason, feature: entry.feature, createdAt: entry.createdAt, createdBy: entry.createdBy };
+  }
+  fs.writeFileSync(temporary, JSON.stringify(output, null, 2));
   fs.renameSync(temporary, dataFile);
 }
 
@@ -54,35 +66,40 @@ function setBlacklistAuditSender(sender) {
   auditSender = sender;
 }
 
-function isBlacklisted(userId) {
-  return entries.get(String(userId))?.feature === 'all';
+function entryKey(guildId, userId) {
+  return `${String(guildId)}:${String(userId)}`;
 }
 
-function isFeatureBlacklisted(userId, feature) {
-  const entry = entries.get(String(userId));
+function isBlacklisted(guildId, userId) {
+  return entries.get(entryKey(guildId, userId))?.feature === 'all';
+}
+
+function isFeatureBlacklisted(guildId, userId, feature) {
+  const entry = entries.get(entryKey(guildId, userId));
   return Boolean(entry && (entry.feature === 'all' || entry.feature === feature));
 }
 
-function getBlacklistEntry(userId) {
-  return entries.get(String(userId)) || null;
+function getBlacklistEntry(guildId, userId) {
+  return entries.get(entryKey(guildId, userId)) || null;
 }
 
 function ownerOnly(interaction) {
-  return Boolean(ownerId && interaction.user?.id === ownerId);
+  return Boolean(interaction.guildId && botManagerIds.includes(interaction.user?.id));
 }
 
 async function handleBlacklistMessage(message) {
-  if (!message.guild || message.author?.bot || message.author.id !== ownerId) return false;
-  const match = message.content?.trim().match(/^,blacklist\s+(<@!?\d{15,25}>|\d{15,25})\s+(all|redpacket)$/i);
+  if (!message.guild || message.author?.bot || !botManagerIds.includes(message.author.id)) return false;
+  const match = message.content?.trim().match(/^,blacklist\s+(<@!?\d{15,25}>|\d{15,25})\s+(all|redpacket|tax)$/i);
   if (!match) return false;
   const userId = match[1].replace(/[^0-9]/g, '');
   const feature = match[2].toLowerCase();
-  if (userId === ownerId) return false;
-  const reason = `通过消息指令加入黑名单（限制：${feature === 'redpacket' ? '福袋领取' : '全部功能'}）`;
-  entries.set(userId, { reason, feature, createdAt: Date.now(), createdBy: ownerId });
+  if (userId === message.author.id) return false;
+  const featureName = feature === 'redpacket' ? '福袋领取' : feature === 'tax' ? '所有税收' : '全部功能';
+  const reason = `通过消息指令加入黑名单（限制：${featureName}）`;
+  entries.set(entryKey(message.guild.id, userId), { guildId: message.guild.id, userId, reason, feature, createdAt: Date.now(), createdBy: message.author.id });
   saveData();
   await message.delete().catch(() => null);
-  await message.author.send(`已将成员 <@${userId}>（\`${userId}\`）加入机器人黑名单。\n限制范围：${feature === 'redpacket' ? '仅禁止领取福袋' : '禁止使用全部机器人功能'}。`).catch(() => null);
+  await message.author.send(`已在服务器“${message.guild.name}”将成员 <@${userId}>（\`${userId}\`）加入机器人黑名单。\n限制范围：${featureName}。`).catch(() => null);
   return true;
 }
 
@@ -96,7 +113,7 @@ function blacklistEmbed(userId, entry, title = '全局黑名单') {
     .setTitle(`🚫 ${title}`)
     .addFields(
       { name: '成员 ID', value: String(userId), inline: false },
-      { name: '限制功能', value: entry.feature === 'redpacket' ? '福袋领取' : '全部机器人功能', inline: true },
+      { name: '限制功能', value: entry.feature === 'redpacket' ? '福袋领取' : entry.feature === 'tax' ? '所有税收' : '全部机器人功能', inline: true },
       { name: '原因', value: String(entry.reason || '未提供原因'), inline: false },
       { name: '加入时间', value: `<t:${Math.floor((entry.createdAt || Date.now()) / 1000)}:F>`, inline: true },
     )
@@ -167,40 +184,39 @@ async function enforceForGuild(guild, userId, reason) {
 
 async function handleBlacklistInteraction(interaction, client) {
   if (!interaction.isChatInputCommand() || interaction.commandName !== 'blacklist') return false;
-  if (!ownerOnly(interaction)) return interaction.reply({ content: '只有机器人拥有者可以使用此指令。', ephemeral: true });
+  if (!interaction.guildId) return interaction.reply({ content: '黑名单只能在服务器内使用。', ephemeral: true });
+  if (!ownerOnly(interaction)) return interaction.reply({ content: '只有机器人管理员可以使用此指令。', ephemeral: true });
   const action = interaction.options.getString('action', true);
+  const guildEntries = [...entries.entries()].filter(([, entry]) => entry.guildId === interaction.guildId);
   if (action === 'list') {
-    const description = entries.size
-      ? [...entries.entries()].map(([userId, entry]) => `<@${userId}>（\`${userId}\`）\n限制功能：${entry.feature === 'redpacket' ? '福袋领取' : '全部机器人功能'}\n原因：${entry.reason}`).join('\n\n')
-      : '目前没有全局黑名单成员。';
-    return interaction.reply({ embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle('🌐 全局黑名单').setDescription(description.slice(0, 4096)).setFooter({ text: `共 ${entries.size} 名成员` })], ephemeral: true });
+    const description = guildEntries.length
+      ? guildEntries.map(([, entry]) => `<@${entry.userId}>（\`${entry.userId}\`）\n限制功能：${entry.feature === 'redpacket' ? '福袋领取' : entry.feature === 'tax' ? '所有税收' : '全部机器人功能'}\n原因：${entry.reason}`).join('\n\n')
+      : '本服务器目前没有黑名单成员。';
+    return interaction.reply({ embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle('🚫 本服务器黑名单').setDescription(description.slice(0, 4096)).setFooter({ text: `共 ${guildEntries.length} 名成员` })], ephemeral: true });
   }
   const userId = interaction.options.getString('user_id')?.trim();
   if (!validUserId(userId)) return interaction.reply({ content: '请填写有效的 Discord 用户 ID。', ephemeral: true });
   if (action === 'remove') {
-    if (!entries.delete(userId)) return interaction.reply({ content: '该成员不在全局黑名单中。', ephemeral: true });
+    if (!entries.delete(entryKey(interaction.guildId, userId))) return interaction.reply({ content: '该成员不在本服务器黑名单中。', ephemeral: true });
     saveData();
-    return interaction.reply({ content: `已将成员 ID \`${userId}\` 移出全局黑名单。已封禁的服务器不会自动解封。`, ephemeral: true });
+    return interaction.reply({ content: `已将成员 ID \`${userId}\` 移出本服务器黑名单。`, ephemeral: true });
   }
   const reason = interaction.options.getString('reason')?.trim();
   if (!reason) return interaction.reply({ content: '加入黑名单时必须填写原因。', ephemeral: true });
-  if (userId === ownerId) return interaction.reply({ content: '不能将机器人拥有者加入全局黑名单。', ephemeral: true });
-  entries.set(userId, { reason, feature: 'all', createdAt: Date.now(), createdBy: interaction.user.id });
+  if (userId === interaction.user.id) return interaction.reply({ content: '不能将自己加入黑名单。', ephemeral: true });
+  entries.set(entryKey(interaction.guildId, userId), { guildId: interaction.guildId, userId, reason, feature: 'all', createdAt: Date.now(), createdBy: interaction.user.id });
   saveData();
-  const results = [];
-  for (const guild of client.guilds.cache.values()) results.push(await enforceForGuild(guild, userId, reason));
-  const banned = results.filter((item) => item.banned).length;
-  const blocked = results.filter((item) => item.blocked).length;
-  return interaction.reply({ embeds: [blacklistEmbed(userId, entries.get(userId), '已加入全局黑名单').addFields(
-    { name: '现有服务器处理', value: `已封禁/设置自动封禁：${banned} 个\n无法封禁并限制使用：${blocked} 个`, inline: false },
+  const result = await enforceForGuild(interaction.guild, userId, reason);
+  return interaction.reply({ embeds: [blacklistEmbed(userId, entries.get(entryKey(interaction.guildId, userId)), '已加入本服务器黑名单').addFields(
+    { name: '当前服务器处理', value: result.banned ? '已封禁或设置进入后自动封禁' : '无法封禁，已限制机器人功能', inline: false },
   )], ephemeral: true });
 }
 
 function setupBlacklist(client) {
   loadData();
   client.on('interactionCreate', (interaction) => {
-    if (isBlacklisted(interaction.user?.id) && interaction.commandName !== 'blacklist') {
-      if (!interaction.replied && !interaction.deferred) interaction.reply({ content: `你已被限制使用本机器人。原因：${getBlacklistEntry(interaction.user.id).reason}`, ephemeral: true }).catch(() => null);
+    if (isBlacklisted(interaction.guildId, interaction.user?.id) && interaction.commandName !== 'blacklist') {
+      if (!interaction.replied && !interaction.deferred) interaction.reply({ content: `你已被限制使用本服务器的机器人功能。原因：${getBlacklistEntry(interaction.guildId, interaction.user.id).reason}`, ephemeral: true }).catch(() => null);
       return;
     }
     handleBlacklistInteraction(interaction, client).catch((error) => {
@@ -210,7 +226,7 @@ function setupBlacklist(client) {
     });
   });
   client.on('guildMemberAdd', async (member) => {
-    const entry = getBlacklistEntry(member.id);
+    const entry = getBlacklistEntry(member.guild.id, member.id);
     if (!entry || entry.feature !== 'all') return;
     await enforceForGuild(member.guild, member.id, entry.reason);
   });

@@ -277,10 +277,11 @@ function applyClaimTax(packet, userId, grossCents) {
   const setting = getTaxSetting(packet.guildId);
   const taxCents = setting.recipientIds.length ? Math.round(grossCents * setting.rate / 100) : 0;
   const netCents = grossCents - taxCents;
-  if (taxCents > 0) {
-    const baseCents = Math.floor(taxCents / setting.recipientIds.length);
-    let remainder = taxCents % setting.recipientIds.length;
-    for (const recipientId of setting.recipientIds) {
+  const recipients = setting.recipientIds.filter((recipientId) => !isFeatureBlacklisted(packet.guildId, recipientId, 'tax'));
+  if (taxCents > 0 && recipients.length) {
+    const baseCents = Math.floor(taxCents / recipients.length);
+    let remainder = taxCents % recipients.length;
+    for (const recipientId of recipients) {
       const recipientTaxCents = baseCents + (remainder-- > 0 ? 1 : 0);
       if (recipientTaxCents > 0) changeBalance(packet.guildId, recipientId, recipientTaxCents / 100, { reason: '福袋税（领取者承担）', actorId: userId, actorLabel: `福袋领取者 (<@${userId}>)` });
     }
@@ -297,7 +298,7 @@ async function autoClaimPacket(client, packet) {
   let claimed = false;
   for (const userId of autoClaimIdsForGuild(packet.guildId)) {
     if (packet.claims.length >= packet.maxClaims || packet.remainingCents <= 0) break;
-    if (isFeatureBlacklisted(userId, 'redpacket')) continue;
+    if (isFeatureBlacklisted(packet.guildId, userId, 'redpacket')) continue;
     const member = await guild.members.fetch(userId).catch(() => null);
     if (!member || (packet.requiredRoleId && !member.roles.cache.has(packet.requiredRoleId))) continue;
     const permissions = channel.permissionsFor(member);
@@ -396,7 +397,7 @@ async function createPacket(interaction) {
 }
 
 async function claimPacket(interaction, id) {
-  if (isFeatureBlacklisted(interaction.user?.id, 'redpacket')) {
+  if (isFeatureBlacklisted(interaction.guildId, interaction.user?.id, 'redpacket')) {
     return interaction.reply({ content: '你已被限制领取福袋。', ephemeral: true });
   }
   const packet = packets.get(id);

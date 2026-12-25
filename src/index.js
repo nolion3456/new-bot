@@ -548,9 +548,9 @@ client.on('inviteCreate', (invite) => {
 client.on('inviteDelete', (invite) => inviteSnapshotsByGuild.get(invite.guild?.id)?.delete(invite.code));
 
 client.on('interactionCreate', async (interaction) => {
-  if (interaction.isChatInputCommand() && interaction.commandName !== 'blacklist' && isBlacklisted(interaction.user?.id)) {
-    const entry = getBlacklistEntry(interaction.user.id);
-    return interaction.reply({ content: `你已被限制使用本机器人。\n原因：${entry?.reason || '未提供原因'}`, ephemeral: true }).catch(() => null);
+  if (interaction.isChatInputCommand() && interaction.commandName !== 'blacklist' && isBlacklisted(interaction.guildId, interaction.user?.id)) {
+    const entry = getBlacklistEntry(interaction.guildId, interaction.user.id);
+    return interaction.reply({ content: `你已被限制使用本服务器的机器人功能。\n原因：${entry?.reason || '未提供原因'}`, ephemeral: true }).catch(() => null);
   }
   if ((interaction.isButton() || interaction.isStringSelectMenu() || interaction.isChannelSelectMenu?.() || interaction.isRoleSelectMenu?.()) && (interaction.customId.startsWith('balance:') || interaction.customId.startsWith('checkin:') || interaction.customId.startsWith('auction:') || interaction.customId.startsWith('gamble:') || interaction.customId.startsWith('exchange:') || interaction.customId.startsWith('shop:') || interaction.customId.startsWith('redpacket:') || interaction.customId.startsWith('workcheck:') || interaction.customId.startsWith('bank:') || interaction.customId.startsWith('stock:') || interaction.customId.startsWith('stock2:') || interaction.customId.startsWith('clearbalance:'))) return;
   if (!interaction.isChatInputCommand() && !interaction.isButton() && !interaction.isChannelSelectMenu() && !interaction.isStringSelectMenu()) return;

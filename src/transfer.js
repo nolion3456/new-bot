@@ -5,6 +5,7 @@ const {
 const fs = require('fs');
 const path = require('path');
 const { changeBalance, getBalance, getGuildData, formatMoney, parseMoney, roundMoney } = require('./balance');
+const { isFeatureBlacklisted } = require('./blacklist');
 
 const dataDir = path.join(__dirname, '..', 'data');
 const taxDataFile = path.join(dataDir, 'transfer-tax.json');
@@ -107,16 +108,19 @@ async function handleTransferInteraction(interaction) {
   });
   if (tax > 0 && taxSetting.recipientIds.length) {
     const taxCents = Math.round(tax * 100);
-    const baseCents = Math.floor(taxCents / taxSetting.recipientIds.length);
-    let remainder = taxCents % taxSetting.recipientIds.length;
-    for (const recipientId of taxSetting.recipientIds) {
-      const recipientTax = (baseCents + (remainder-- > 0 ? 1 : 0)) / 100;
-      if (recipientTax <= 0) continue;
-      changeBalance(interaction.guildId, recipientId, recipientTax, {
-        reason: `成员转账税（来自 ${interaction.user.tag}）`,
-        actorId: interaction.user.id,
-        actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)`,
-      });
+    const recipients = taxSetting.recipientIds.filter((recipientId) => !isFeatureBlacklisted(interaction.guildId, recipientId, 'tax'));
+    if (recipients.length) {
+      const baseCents = Math.floor(taxCents / recipients.length);
+      let remainder = taxCents % recipients.length;
+      for (const recipientId of recipients) {
+        const recipientTax = (baseCents + (remainder-- > 0 ? 1 : 0)) / 100;
+        if (recipientTax <= 0) continue;
+        changeBalance(interaction.guildId, recipientId, recipientTax, {
+          reason: `成员转账税（来自 ${interaction.user.tag}）`,
+          actorId: interaction.user.id,
+          actorLabel: `${interaction.user.tag} (<@${interaction.user.id}>)`,
+        });
+      }
     }
   }
   const recipientBalanceAfter = getBalance(interaction.guildId, recipient.id);

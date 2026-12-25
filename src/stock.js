@@ -16,6 +16,7 @@ const {
 } = require('discord.js');
 const { canManageGuild } = require('./permissions');
 const { changeBalance, getBalance, getCurrencyName, formatMoney, parseMoney, roundMoney } = require('./balance');
+const { isFeatureBlacklisted } = require('./blacklist');
 
 const dataFile = path.join(__dirname, '..', 'data', 'stock.json');
 const guildData = new Map();
@@ -372,8 +373,9 @@ async function handle(interaction) {
       changeBalance(interaction.guildId, interaction.user.id, total - tax, { reason: `售卖股票：${stock.name} x${amount}${tax ? `（股票税 ${formatMoney(tax)}）` : ''}`, actorId: interaction.user.id, actorLabel: interaction.user.tag });
     }
     if (tax > 0 && state.taxRecipients.length) {
+      const recipients = state.taxRecipients.slice(0, 5).filter((recipientId) => !isFeatureBlacklisted(interaction.guildId, recipientId, 'tax'));
       let distributed = 0;
-      state.taxRecipients.slice(0, 5).forEach((recipientId, index, recipients) => {
+      recipients.forEach((recipientId, index) => {
         const share = index === recipients.length - 1 ? roundMoney(tax - distributed) : roundMoney(tax / recipients.length);
         distributed = roundMoney(distributed + share);
         if (share > 0) changeBalance(interaction.guildId, recipientId, share, { reason: `股票交易税：${stock.name}`, actorId: interaction.user.id, actorLabel: interaction.user.tag });
