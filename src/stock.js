@@ -157,7 +157,7 @@ function settingsEmbed(state, notice = '') {
     .addFields(
       { name: '自动变动间隔', value: `${state.interval} 分钟`, inline: true },
       { name: '股票数量', value: String(state.stocks.length), inline: true },
-      { name: '股票交易税', value: `${formatMoney(state.taxRate)}%`, inline: true },
+      { name: '股票交易税（买入＋卖出）', value: `${formatMoney(state.taxRate)}%`, inline: true },
       { name: '收税成员', value: state.taxRecipients.length ? state.taxRecipients.map((id) => `<@${id}>`).join('、') : '未设置', inline: false },
     )
     .setFooter({ text: '价格范围限制为 -50% 至 +50%，避免严重膨胀' });
@@ -214,7 +214,7 @@ function marketEmbed(state, guildId, userId = null) {
       .join('\n');
     fields.push({ name: '你的持仓', value: (ownedLines || '暂无持仓').slice(0, 1024) });
   }
-  return new EmbedBuilder().setColor(0x3498db).setTitle('📈 股票市场').setDescription(`价格每 ${state.interval} 分钟变动一次，购买和售卖会私密完成。\n当前股票交易税：${formatMoney(state.taxRate)}%`).addFields(fields).setTimestamp();
+  return new EmbedBuilder().setColor(0x3498db).setTitle('📈 股票市场').setDescription(`价格每 ${state.interval} 分钟变动一次，购买和售卖会私密完成。\n当前股票交易税（买入＋卖出）：${formatMoney(state.taxRate)}%`).addFields(fields).setTimestamp();
 }
 
 function marketButtons() {
