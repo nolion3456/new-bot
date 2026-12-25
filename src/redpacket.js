@@ -233,6 +233,7 @@ function packetEmbed(packet, currency) {
       { name: '分配方式', value: packet.mode === 'lucky' ? '拼手气' : '平均分配', inline: true },
       { name: '已领取人数', value: `${claimed}/${packet.maxClaims}`, inline: true },
       { name: '截止时间', value: packet.endsAt ? `<t:${Math.floor(packet.endsAt / 1000)}:R>` : '抢完即止', inline: true },
+      { name: '发送者', value: `<@${packet.creatorId}>`, inline: true },
     )
     .setFooter({ text: `福袋 ID：${packet.id}` })
     .setTimestamp(new Date(packet.createdAt));
