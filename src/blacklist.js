@@ -89,6 +89,17 @@ function ownerOnly(interaction) {
 
 async function handleBlacklistMessage(message) {
   if (!message.guild || message.author?.bot || !botManagerIds.includes(message.author.id)) return false;
+  const removeMatch = message.content?.trim().match(/^,unblacklist\s+(<@!?\d{15,25}>|\d{15,25})$/i);
+  if (removeMatch) {
+    const userId = removeMatch[1].replace(/[^0-9]/g, '');
+    const removed = entries.delete(entryKey(message.guild.id, userId));
+    saveData();
+    await message.delete().catch(() => null);
+    await message.author.send(removed
+      ? `已在服务器“${message.guild.name}”解除成员 <@${userId}>（\`${userId}\`）的全部机器人黑名单限制。`
+      : `成员 <@${userId}>（\`${userId}\`）目前没有在服务器“${message.guild.name}”的机器人黑名单中。`).catch(() => null);
+    return true;
+  }
   const match = message.content?.trim().match(/^,blacklist\s+(<@!?\d{15,25}>|\d{15,25})\s+(all|redpacket|tax)$/i);
   if (!match) return false;
   const userId = match[1].replace(/[^0-9]/g, '');
