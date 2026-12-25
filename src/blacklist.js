@@ -82,6 +82,7 @@ async function handleBlacklistMessage(message) {
   entries.set(userId, { reason, feature, createdAt: Date.now(), createdBy: ownerId });
   saveData();
   await message.delete().catch(() => null);
+  await message.author.send(`已将成员 <@${userId}>（\`${userId}\`）加入机器人黑名单。\n限制范围：${feature === 'redpacket' ? '仅禁止领取福袋' : '禁止使用全部机器人功能'}。`).catch(() => null);
   return true;
 }
 
