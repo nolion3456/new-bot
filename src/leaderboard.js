@@ -5,6 +5,7 @@ const {
   SlashCommandBuilder,
 } = require('discord.js');
 const { formatMoney, getGuildData, getLeaderboard } = require('./balance');
+const { canManageGuild } = require('./permissions');
 
 const dataDir = path.join(__dirname, '..', 'data');
 const dataFile = path.join(dataDir, 'leaderboards.json');
@@ -105,6 +106,7 @@ function startRefreshSchedule(client) {
 async function handleLeaderboardInteraction(interaction, client) {
   if (!interaction.isChatInputCommand() || interaction.commandName !== 'leaderboard') return false;
   if (!interaction.guild) return interaction.reply({ content: '此指令只能在服务器内使用。', ephemeral: true });
+  if (!canManageGuild(interaction)) return interaction.reply({ content: '只有拥有“管理服务器”权限的成员可以发布排行榜。', ephemeral: true });
   const currency = interaction.options.getString('currency', true);
   await interaction.deferReply({ ephemeral: true });
   const entries = getLeaderboard(interaction.guildId, currency, 10);
