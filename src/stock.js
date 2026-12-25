@@ -15,7 +15,7 @@ const {
   UserSelectMenuBuilder,
 } = require('discord.js');
 const { canManageGuild } = require('./permissions');
-const { changeMajorBalance, getMajorBalance, getCurrencyName, formatMoney, parseMoney, roundMoney } = require('./balance');
+const { changeBalance, getBalance, getCurrencyName, formatMoney, parseMoney, roundMoney } = require('./balance');
 
 const dataFile = path.join(__dirname, '..', 'data', 'stock.json');
 const guildData = new Map();
@@ -363,20 +363,20 @@ async function handle(interaction) {
     const currency = getCurrencyName(interaction.guildId);
     const holdings = state.holdings[interaction.user.id] || {};
     if (action === 'buy') {
-      if (getMajorBalance(interaction.guildId, interaction.user.id) < total + tax) return interaction.reply({ content: `余额不足，需要 ${formatMoney(total + tax)} ${currency}（含税）。`, ephemeral: true });
-      changeMajorBalance(interaction.guildId, interaction.user.id, -(total + tax), { reason: `购买股票：${stock.name} x${amount}${tax ? `（股票税 ${formatMoney(tax)}）` : ''}`, actorId: interaction.user.id, actorLabel: interaction.user.tag });
+      if (getBalance(interaction.guildId, interaction.user.id) < total + tax) return interaction.reply({ content: `余额不足，需要 ${formatMoney(total + tax)} ${currency}（含税）。`, ephemeral: true });
+      changeBalance(interaction.guildId, interaction.user.id, -(total + tax), { reason: `购买股票：${stock.name} x${amount}${tax ? `（股票税 ${formatMoney(tax)}）` : ''}`, actorId: interaction.user.id, actorLabel: interaction.user.tag });
       holdings[stock.id] = (holdings[stock.id] || 0) + amount;
     } else {
       if ((holdings[stock.id] || 0) < amount) return interaction.reply({ content: `持仓不足，目前只有 ${holdings[stock.id] || 0} 股。`, ephemeral: true });
       holdings[stock.id] -= amount;
-      changeMajorBalance(interaction.guildId, interaction.user.id, total - tax, { reason: `售卖股票：${stock.name} x${amount}${tax ? `（股票税 ${formatMoney(tax)}）` : ''}`, actorId: interaction.user.id, actorLabel: interaction.user.tag });
+      changeBalance(interaction.guildId, interaction.user.id, total - tax, { reason: `售卖股票：${stock.name} x${amount}${tax ? `（股票税 ${formatMoney(tax)}）` : ''}`, actorId: interaction.user.id, actorLabel: interaction.user.tag });
     }
     if (tax > 0 && state.taxRecipients.length) {
       let distributed = 0;
       state.taxRecipients.slice(0, 5).forEach((recipientId, index, recipients) => {
         const share = index === recipients.length - 1 ? roundMoney(tax - distributed) : roundMoney(tax / recipients.length);
         distributed = roundMoney(distributed + share);
-        if (share > 0) changeMajorBalance(interaction.guildId, recipientId, share, { reason: `股票交易税：${stock.name}`, actorId: interaction.user.id, actorLabel: interaction.user.tag });
+        if (share > 0) changeBalance(interaction.guildId, recipientId, share, { reason: `股票交易税：${stock.name}`, actorId: interaction.user.id, actorLabel: interaction.user.tag });
       });
     }
     state.holdings[interaction.user.id] = holdings;
