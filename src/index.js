@@ -853,7 +853,6 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
     { name: '发送者', value: author ? `${author.tag} (<@${author.id}>)` : '无法确认', inline: false },
     { name: '频道', value: `<#${newMessage.channelId}>`, inline: true },
     { name: '消息发送时间', value: `<t:${Math.floor((newMessage.createdTimestamp || Date.now()) / 1000)}:F>`, inline: true },
-    { name: '编辑时间', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true },
     { name: '编辑前文字', value: code(oldMessage.content || '(无法取得原文字)') },
     { name: '编辑后文字', value: code(newMessage.content || '(已清空文字)') },
   ];
@@ -862,7 +861,7 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
     .setColor(0x9b59b6)
     .setTitle('消息编辑')
     .addFields(fields)
-    .setFooter({ text: `Message ID: ${newMessage.id}` });
+    .setFooter({ text: `Message ID：${newMessage.id} ｜编辑时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}` });
   await sendAudit(newMessage.guild, embed, 'messageEdit', `message-edit:${newMessage.id}:${oldMessage.content || ''}:${newMessage.content || ''}`, { content: mediaLinks });
 });
 
@@ -876,7 +875,6 @@ client.on('messageDelete', async (message) => {
     { name: '删除者', value: deleter ? `${deleter.tag} (<@${deleter.id}>)` : '发送者本人或无法确认', inline: false },
     { name: '频道', value: `<#${message.channelId}>`, inline: true },
     { name: '发送时间', value: `<t:${Math.floor((message.createdTimestamp || Date.now()) / 1000)}:F>`, inline: true },
-    { name: '删除时间', value: `<t:${Math.floor(Date.now() / 1000)}:F>`, inline: true },
     { name: '删除前文字', value: code(message.content || '(无法取得文字内容)') },
   ];
   if (extra.embedText) fields.push({ name: '引用/嵌入内容', value: extra.embedText });
@@ -884,7 +882,7 @@ client.on('messageDelete', async (message) => {
     .setColor(0xe74c3c)
     .setTitle('消息删除')
     .addFields(fields)
-    .setFooter({ text: `Message ID: ${message.id}` });
+    .setFooter({ text: `Message ID：${message.id} ｜删除时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}` });
   await sendAudit(message.guild, embed, 'messageDelete', `message-delete:${message.id}`, { content: extra.media.map((url) => `附件：${url}`).join('\n') });
 });
 
